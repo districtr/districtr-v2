@@ -19,7 +19,6 @@ import {
   FTV_MEASURE_LABELS,
   FTV_THRESHOLD_PERCENTS,
   ftvAdvantage,
-  ftvBenchmarkSeatShare,
   ftvThresholdShare,
   type FtvMeasure,
 } from './freedomToVote';
@@ -110,6 +109,14 @@ const formatFtvDiff = (demAdvantage: number): string => {
 /** A share as a percentage with one decimal, e.g. "54.2%"; a dash where it is missing. */
 const formatShare = (share: number | null): string =>
   share === null ? '—' : `${(share * 100).toFixed(1)}%`;
+
+/** A share's distance from a reference with its sign, e.g. "+10.0%" or "−4.2%". */
+const formatSignedShare = (share: number | null): string => {
+  if (share === null) return '—';
+  const points = (Math.abs(share) * 100).toFixed(1);
+  if (Number(points) === 0) return `${points}%`;
+  return `${share > 0 ? '+' : '−'}${points}%`;
+};
 
 /** "a, b, and c". */
 const joinWithAnd = (items: string[]): string =>
@@ -254,7 +261,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
         : `${ftvThresholdPercent}%`
       : null;
 
-  // FTV table's vote/seat share rows follow the pov toggle, same as the
+  // FTV table's vote/seat share columns follow the pov toggle, same as the
   // Proportionality table. The difference and the "R tilt"/"D tilt" verdict
   // stay fixed either way: they name whichever party is actually favored.
   const povVoteShare = (key: string) => {
@@ -267,10 +274,6 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
     if (!s || !s.total) return null;
     const demShare = s.dem / s.total;
     return pov === 'dem' ? demShare : 1 - demShare;
-  };
-  const povBenchmarkSeatShare = (key: string) => {
-    const voteShare = povVoteShare(key);
-    return voteShare === null ? null : ftvBenchmarkSeatShare(ftvMeasure, voteShare);
   };
   const ftvVerdict = (key: string): 'pass' | 'dem' | 'rep' | null => {
     const advantage = ftvDemAdvantage(key);
@@ -435,9 +438,8 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                     ).{' '}
                     {ftvMeasure === 'efficiency_gap' ? (
                       <>
-                        We check if the seat share would have matched the benchmark of the
-                        simplified efficiency gap in those contests (50% plus twice the distance of
-                        the vote share from 50%)
+                        We check if the seat share minus 50% would have stayed close to twice the
+                        vote share minus 50% in those contests (the simplified efficiency gap)
                       </>
                     ) : (
                       <>
@@ -456,22 +458,36 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                       <Table.Header>
                         <Table.Row>
                           <Table.ColumnHeaderCell justify="center">Election</Table.ColumnHeaderCell>
+                          {/* Under the efficiency gap the two columns hold the two terms of
+                              its formula, so that Diff is the first column minus the second under
+                              either measure. */}
                           <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
-                            {pov === 'dem' ? 'D' : 'R'} Vote
-                            <br />
-                            Share
+                            {ftvMeasure === 'efficiency_gap' ? (
+                              <>
+                                {pov === 'dem' ? 'D' : 'R'} Seat Share
+                                <br />− 50%
+                              </>
+                            ) : (
+                              <>
+                                {pov === 'dem' ? 'D' : 'R'} Seat
+                                <br />
+                                Share
+                              </>
+                            )}
                           </Table.ColumnHeaderCell>
-                          {ftvMeasure === 'efficiency_gap' && (
-                            <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
-                              {pov === 'dem' ? 'D' : 'R'} Benchmark
-                              <br />
-                              Seat Share
-                            </Table.ColumnHeaderCell>
-                          )}
                           <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
-                            {pov === 'dem' ? 'D' : 'R'} Seat
-                            <br />
-                            Share
+                            {ftvMeasure === 'efficiency_gap' ? (
+                              <>
+                                2 × ({pov === 'dem' ? 'D' : 'R'} Vote Share
+                                <br />− 50%)
+                              </>
+                            ) : (
+                              <>
+                                {pov === 'dem' ? 'D' : 'R'} Vote
+                                <br />
+                                Share
+                              </>
+                            )}
                           </Table.ColumnHeaderCell>
                           <Table.ColumnHeaderCell justify="center">Diff</Table.ColumnHeaderCell>
                           <Table.ColumnHeaderCell justify="center">
@@ -483,8 +499,8 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                       <Table.Body>
                         {ftvElections.map(key => {
                           const voteShare = povVoteShare(key);
-                          const benchmark = povBenchmarkSeatShare(key);
                           const seatShare = povSeatShare(key);
+                          const byEfficiencyGap = ftvMeasure === 'efficiency_gap';
                           const advantage = ftvDemAdvantage(key);
                           const verdict = ftvVerdict(key);
                           return (
@@ -495,15 +511,20 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                                 </Text>
                               </Table.Cell>
                               <Table.Cell justify="center">
-                                <Text size="2">{formatShare(voteShare)}</Text>
+                                <Text size="2" wrap="nowrap">
+                                  {byEfficiencyGap
+                                    ? formatSignedShare(seatShare === null ? null : seatShare - 0.5)
+                                    : formatShare(seatShare)}
+                                </Text>
                               </Table.Cell>
-                              {ftvMeasure === 'efficiency_gap' && (
-                                <Table.Cell justify="center">
-                                  <Text size="2">{formatShare(benchmark)}</Text>
-                                </Table.Cell>
-                              )}
                               <Table.Cell justify="center">
-                                <Text size="2">{formatShare(seatShare)}</Text>
+                                <Text size="2" wrap="nowrap">
+                                  {byEfficiencyGap
+                                    ? formatSignedShare(
+                                        voteShare === null ? null : 2 * (voteShare - 0.5)
+                                      )
+                                    : formatShare(voteShare)}
+                                </Text>
                               </Table.Cell>
                               <Table.Cell
                                 justify="center"

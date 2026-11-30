@@ -219,7 +219,7 @@ export const helpTipContent = {
   // fallback (kept only so the entry satisfies HelpTipEntry's required `text`).
   freedomToVoteTest: {
     title: 'Freedom-to-Vote test',
-    text: 'Proposed in the Freedom to Vote Act (S.2344 and H.R.11, 118th Congress, 2023). In each of the two most recent Presidential elections and the two most recent Senate elections, the test compares a party\'s seat share with a benchmark computed from its statewide vote share. A plan passes when the difference stays within max(7%, 1/number of seats) in at least three of the four elections. The bill names the simplified efficiency gap as a measure (benchmark: 50% plus twice the distance of the vote share from 50%) and excludes strict proportionality (benchmark: the vote share). This panel offers both measures and a choice of thresholds. See Duchin & Schoenbach, "Redistricting for Proportionality" (2022).',
+    text: 'Proposed in the Freedom to Vote Act (S.2344 and H.R.11, 118th Congress, 2023). In each of the two most recent Presidential elections and the two most recent Senate elections, the test measures a party\'s advantage from its seat share and its statewide vote share. A plan passes when the advantage stays within max(7%, 1/number of seats) in at least three of the four elections. The bill names the simplified efficiency gap as a measure, (seat share − 50%) − 2 × (vote share − 50%), and excludes strict proportionality, seat share − vote share. This panel offers both measures and a choice of thresholds. See Duchin & Schoenbach, "Redistricting for Proportionality" (2022).',
   },
   saveStatus: {
     title: 'Autosave',
