@@ -80,8 +80,6 @@ jobs:
       # different digest — without this guard a failed run is unretryable.
       - name: Build and push image
         id: image
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           set -euo pipefail
           REPO="districtr-${{ steps.cfg.outputs.stack }}-frontend"
@@ -90,7 +88,7 @@ jobs:
               --image-ids imageTag="${{ github.sha }}" >/dev/null 2>&1; then
             echo "Image already pushed for this sha; skipping build"
           else
-            docker build --secret id=SENTRY_AUTH_TOKEN,env=SENTRY_AUTH_TOKEN -t "$IMAGE" app
+            docker build -t "$IMAGE" app
             docker push "$IMAGE"
           fi
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"

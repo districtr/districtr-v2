@@ -142,6 +142,34 @@ export function createMonitoring(
     alarmDescription: "RDS CPU above 80%",
   });
 
+  // Backend ERROR lines: logger.error/exception (basicConfig's "ERROR:name:")
+  // and uvicorn's "ERROR:    Exception in ASGI application". Replaces the
+  // alerting Sentry did; the lines themselves are in the backend log group.
+  const appNamespace = `Districtr/${config.environment}`;
+  new aws.cloudwatch.LogMetricFilter(`${name}-backend-errors`, {
+    name: `${name}-backend-errors`,
+    logGroupName: clusterResources.logGroups.backend.name,
+    pattern: '"ERROR:"',
+    metricTransformation: {
+      name: "BackendErrors",
+      namespace: appNamespace,
+      value: "1",
+      defaultValue: "0",
+    },
+  });
+  new aws.cloudwatch.MetricAlarm(`${name}-backend-errors`, {
+    ...alarmDefaults,
+    name: `${name}-backend-errors`,
+    namespace: appNamespace,
+    metricName: "BackendErrors",
+    statistic: "Sum",
+    period: 300,
+    evaluationPeriods: 1,
+    threshold: 0,
+    comparisonOperator: "GreaterThanThreshold",
+    alarmDescription: "Backend logged an ERROR; search the backend log group for \"ERROR:\"",
+  });
+
   // One pane of glass for stress-test runs (see infra/athena/OBSERVABILITY.md).
   // Dashboard only — deliberately no new alarms.
   new aws.cloudwatch.Dashboard(`${name}-stress-test-dashboard`, {
@@ -207,6 +235,22 @@ export function createMonitoring(
             widget(7, "RDS freeable memory", [
               ["AWS/RDS", "FreeableMemory", "DBInstanceIdentifier", dbId, {stat: "Minimum"}],
             ]),
+            // Per-route latency from the backend's EMF request lines
+            // (record_request in app/main.py), one line per route.
+            widget(
+              9,
+              "Backend p95 latency by route (ms)",
+              [
+                [
+                  {
+                    expression: `SEARCH('{${appNamespace},Route} MetricName="Latency"', 'p95', 300)`,
+                    id: "routes",
+                    label: "",
+                  },
+                ],
+              ],
+              {period: 300}
+            ),
           ],
         });
       }),

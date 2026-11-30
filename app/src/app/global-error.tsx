@@ -1,12 +1,13 @@
 'use client';
 
-import * as Sentry from '@sentry/nextjs';
 import NextError from 'next/error';
 import {useEffect} from 'react';
 
 export default function GlobalError({error}: {error: Error & {digest?: string}}) {
   useEffect(() => {
-    Sentry.captureException(error);
+    // ponytail: browser console only; no client error reporting since Sentry
+    // was removed. Add a beacon to the backend if crashes go unnoticed.
+    console.error(error);
   }, [error]);
 
   return (

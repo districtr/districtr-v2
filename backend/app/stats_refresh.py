@@ -214,7 +214,7 @@ def refresh_stale_plans(spread_seconds: float = SPREAD_SECONDS) -> int:
                 evict_failed = True
                 logger.error("District unions eviction failed: %s", _safe_reason(e))
             left = len(plans) - published - skipped - failed
-            # ERROR (a Sentry event) when a plan failed, the run ran out of
+            # ERROR (the backend-errors alarm) when a plan failed, the run ran out of
             # time or the eviction failed, so a plan that fails every night
             # or a backlog that never finishes gets noticed.
             logger.log(
@@ -247,8 +247,8 @@ def _run_nightly() -> None:
         try:
             refresh_stale_plans()
         except Exception as e:
-            # No traceback: Sentry attaches frame locals, which hold document
-            # UUIDs here.
+            # No traceback: its last line is str(e), which can hold document
+            # UUIDs; _safe_reason strips them.
             logger.error("Nightly stats refresh crashed: %s", _safe_reason(e))
 
 

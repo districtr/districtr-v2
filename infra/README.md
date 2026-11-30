@@ -12,7 +12,7 @@ Two stacks, each a fully isolated copy (own VPC, ALB, database, services):
 `main`).
 
 Out of scope (not managed here): the S3 tileset bucket and CloudFront CDN,
-Sentry, DNS hosting, and the data pipelines.
+DNS hosting, and the data pipelines.
 
 ## Architecture
 
@@ -103,7 +103,7 @@ Every AWS service this project uses, what it does here, and where it's defined:
 `cmsSecurityGroupId`, `albDnsName`, `dbAddress`, and `dnsRecords`.
 
 **External (not managed here):** CloudFront + S3 (tiles / parquet / thumbnails),
-DNS hosting, Sentry.
+DNS hosting.
 
 ## Configuration
 
@@ -239,7 +239,7 @@ One-time, with admin credentials:
    the CMS prod deploy is gated separately by `AWS_DEPLOY_CMS_PROD` so it can
    stay dev-only until cutover),
    optional `AWS_REGION` (defaults to `us-east-2`; must match the state bucket
-   and stack region). Repo **secrets**: `SENTRY_AUTH_TOKEN`,
+   and stack region). Repo **secrets**:
    `TURNSTILE_SITE_KEY`, `TURNSTILE_SESSION_SITE_KEY`,
    `NEXT_PUBLIC_MAPTILER_API_KEY`.
 3. Initialize stacks and set secrets:

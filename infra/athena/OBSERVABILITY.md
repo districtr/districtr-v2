@@ -12,9 +12,12 @@ it during a run.
 
 ## Athena over ALB access logs
 
-CloudWatch cannot give per-endpoint latency (`TargetResponseTime` is
-per-target-group); the access logs can — each line carries the URL,
-`target_processing_time`, and status code.
+`TargetResponseTime` is per target group, so it can't split latency by
+endpoint. Two sources can: the backend's per-route `Latency` metric
+(namespace `Districtr/<environment>`, from its EMF request lines; live, but
+timed inside the app) and these access logs (each line carries the URL,
+`target_processing_time` and status code; ~5 min behind, but they include
+time a request waits before the app picks it up).
 
 One-time setup (Athena console or CLI, region `us-east-2`):
 
