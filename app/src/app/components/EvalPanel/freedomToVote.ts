@@ -11,7 +11,7 @@
 export type FtvMeasure = 'efficiency_gap' | 'disproportionality';
 
 export const FTV_MEASURE_LABELS: Record<FtvMeasure, string> = {
-  efficiency_gap: 'Efficiency gap',
+  efficiency_gap: 'Simplified efficiency gap',
   disproportionality: 'Disproportionality',
 };
 
