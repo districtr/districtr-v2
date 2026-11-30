@@ -144,8 +144,10 @@ export function createMonitoring(
 
   // Thresholds match the 2026-11-05/06 slowdown, when /stats and /evaluation
   // took 35–100 s. Two 5-minute periods so one slow export doesn't page.
-  // ponytail: no minimum-sample guard; at night p99 can be one slow request.
-  // Add a RequestCount metric-math gate if that pages.
+  // "ignore" skips a period with too few requests for the percentile (about
+  // 20 for p50, 200 for p95, 1000 for p99 per 5 min), so one cold /stats at
+  // night can't page. ponytail: p99 is mostly dormant at our traffic and only
+  // speaks under real load; a RequestCount metric-math gate is the upgrade.
   for (const [stat, seconds] of [
     ["p50", 5],
     ["p95", 15],
@@ -165,6 +167,7 @@ export function createMonitoring(
       evaluationPeriods: 2,
       threshold: seconds,
       comparisonOperator: "GreaterThanThreshold",
+      evaluateLowSampleCountPercentiles: "ignore",
       alarmDescription: `Backend ${stat} response time above ${seconds}s for 10 min`,
     });
   }
@@ -189,7 +192,6 @@ export function createMonitoring(
   });
 
   // One pane of glass for stress-test runs (see infra/athena/OBSERVABILITY.md).
-  // Dashboard only — deliberately no new alarms.
   new aws.cloudwatch.Dashboard(`${name}-stress-test-dashboard`, {
     dashboardName: `${name}-stress-test`,
     dashboardBody: pulumi

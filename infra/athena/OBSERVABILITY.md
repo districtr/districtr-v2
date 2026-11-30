@@ -6,8 +6,8 @@ it during a run.
 - **ALB access logs** (`infra/alb.ts`): S3 bucket + `accessLogs` on the ALB.
   Per-request server-side latency, queried with Athena (this directory).
 - **CloudWatch dashboard** `districtr-prod-stress-test` (`infra/monitoring.ts`):
-  ECS CPU/memory/task count, ALB requests/latency percentiles/5xx, RDS.
-  No new alarms.
+  ECS CPU/memory/task count, ALB requests/latency percentiles/5xx, RDS
+  (including EBS burst balance). The alarms a run can trip are listed below.
 - **`/_debug/cache` snapshots**: manual runbook below — deliberately not in Pulumi.
 
 ## Athena over ALB access logs
