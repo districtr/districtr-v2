@@ -27,9 +27,9 @@ export function formatElectionKey(key: string): string {
   return `${year} ${TYPE_LABELS[type] ?? type.toUpperCase()}`;
 }
 
-// The Freedom to Vote Act (S.2747) proportionality test evaluates the 2 most
-// recent Presidential and 2 most recent Senate elections. Returns null when
-// a state's dataset doesn't have both pairs available.
+// The partisan fairness test of the Freedom to Vote Act (S.2344 and H.R.11, 118th
+// Congress) evaluates the 2 most recent Presidential and 2 most recent Senate
+// elections. Returns null when a state's dataset doesn't have both pairs available.
 export function selectFtvElections(
   seatsKeys: string[]
 ): {pres: [string, string]; sen: [string, string]} | null {
