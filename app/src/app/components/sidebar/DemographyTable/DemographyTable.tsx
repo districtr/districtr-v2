@@ -413,7 +413,7 @@ const DemographyTableBody: React.FC<DemographyTableBodyProps> = ({rows, ...props
           // Stable per-row key so React reconciles correctly when the rows
           // array is re-ordered (e.g., universe/unassigned swap). Array-index
           // keys would otherwise force re-mounts / miss updates. Unassigned
-          // (zone === undefined) and universe rows need distinct keys.
+          // (zone == null) and universe rows need distinct keys.
           key={
             typeof row.zone === 'number' ? row.zone : row.zone == null ? 'unassigned' : 'universe'
           }
@@ -440,8 +440,7 @@ const DemographyTableRow: React.FC<DemographyTableRowProps> = ({
   pov,
 }) => {
   const isUniverse = Boolean((row as Record<string, unknown>).__isUniverse) || row.zone === 0;
-  // Unassigned population arrives as zone null (or undefined); left to the
-  // district branch it read as a district "0".
+  // Unassigned is zone == null (null or undefined), never a district number.
   const isUnassigned = !isUniverse && row.zone == null;
   const label = useZoneLabel((row.zone as number) ?? 0);
   const zoneName = isUniverse ? (
