@@ -10,6 +10,7 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const password = useSaveShareStore(state => state.password);
   const setPassword = useSaveShareStore(state => state.setPassword);
+  const passwordError = useSaveShareStore(state => state.passwordError);
   const sharingMode = useSaveShareStore(state => state.sharingMode);
   const setSharingMode = useSaveShareStore(state => state.setSharingMode);
   const updatePassword = useSaveShareStore(state => state.updatePassword);
@@ -79,6 +80,11 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
               </Button>
             ) : null}
           </Flex>
+          {passwordError && (
+            <Text size="2" color="red" role="alert">
+              {passwordError}
+            </Text>
+          )}
         </Flex>
       )}
     </Flex>
