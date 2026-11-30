@@ -106,7 +106,10 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
                   are not yet assigned to a district.{' '}
                 </>
               )}
-              {assigned_units.total_child_count !== null &&
+              {/* Unassigned blocks only matter while people are unassigned: a
+                  complete plan may leave unpopulated blocks out. */}
+              {!isComplete &&
+                assigned_units.total_child_count !== null &&
                 assigned_units.assigned_child_count !== null &&
                 (() => {
                   const unassignedBlocks =

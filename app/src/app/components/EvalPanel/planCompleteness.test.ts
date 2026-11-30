@@ -27,7 +27,7 @@ test('a unit split into fully assigned blocks counts as assigned', () => {
   expect(isPlanComplete(evaluation, null)).toBe(true);
 });
 
-test('an unassigned or partly assigned unit leaves the plan unfinished', () => {
+test('without the population, an unassigned or partly assigned unit leaves the plan unfinished', () => {
   expect(isPlanComplete({assigned_units: units({assigned_count: 9})}, null)).toBe(false);
   const partlyAssigned = units({assigned_count: 9, split_count: 1, partially_assigned_count: 1});
   expect(isPlanComplete({assigned_units: partlyAssigned}, null)).toBe(false);
@@ -42,6 +42,30 @@ test('a missing district count leaves the answer to the units', () => {
   expect(isPlanComplete({assigned_units: units({}), contiguous: drawn(2)}, undefined)).toBe(true);
 });
 
-test('missing unit counts give no answer', () => {
+const unassigned = (people: number): DocumentEvaluation['unassigned_population'] => ({
+  unassigned_population: people,
+  total_population: 1000,
+});
+
+test('unassigned unpopulated units leave the plan complete', () => {
+  const evaluation = {
+    assigned_units: units({assigned_count: 8}),
+    unassigned_population: unassigned(0),
+    contiguous: drawn(3),
+  };
+  expect(isPlanComplete(evaluation, 3)).toBe(true);
+});
+
+test('unassigned people leave the plan unfinished', () => {
+  const evaluation = {assigned_units: units({}), unassigned_population: unassigned(12)};
+  expect(isPlanComplete(evaluation, null)).toBe(false);
+});
+
+test('a district without units leaves a plan with everyone assigned unfinished', () => {
+  const evaluation = {unassigned_population: unassigned(0), contiguous: drawn(2)};
+  expect(isPlanComplete(evaluation, 3)).toBe(false);
+});
+
+test('missing population and unit counts give no answer', () => {
   expect(isPlanComplete({contiguous: drawn(3)}, 3)).toBeNull();
 });
