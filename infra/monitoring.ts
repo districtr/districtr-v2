@@ -145,11 +145,14 @@ export function createMonitoring(
   // Backend ERROR lines: logger.error/exception (basicConfig's "ERROR:name:")
   // and uvicorn's "ERROR:    Exception in ASGI application". Replaces the
   // alerting Sentry did; the lines themselves are in the backend log group.
+  // Anchored to the start of the line: access and SLOW lines carry the
+  // client's path, so an unanchored "ERROR:" lets anyone page us with
+  // GET /ERROR:. awslogs sends each stdout line as its own event.
   const appNamespace = `Districtr/${config.environment}`;
   new aws.cloudwatch.LogMetricFilter(`${name}-backend-errors`, {
     name: `${name}-backend-errors`,
     logGroupName: clusterResources.logGroups.backend.name,
-    pattern: '"ERROR:"',
+    pattern: "%^ERROR%",
     metricTransformation: {
       name: "BackendErrors",
       namespace: appNamespace,
