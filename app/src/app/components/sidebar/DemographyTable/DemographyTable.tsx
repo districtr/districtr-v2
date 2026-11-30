@@ -50,7 +50,6 @@ import {
   type TableDisplayMode,
 } from '@constants/demography/demographyTableMode';
 import {MAP_MODES} from '@constants/map/mode';
-import {MAP_TYPES} from '@constants/document/types';
 import {PovSwitcher, type Pov} from '@components/Shared/PovSwitcher';
 import {ConditionalScrollArea} from '../ConditionalScrollArea';
 import {useFocusFilter} from '../ShowAllDistrictsButton';
@@ -80,8 +79,6 @@ type DemographyTableDataRow = SummaryRecord | Record<string, string | number | b
 type DemographyTableHeaderProps = {
   columnConfigs: ColumnConfig[];
   zoneHeader?: string;
-  /** Hover text for a column's header, e.g. an election's statewide share. */
-  headerHint?: (column: string) => string | undefined;
 };
 
 type DemographyTableBodyProps = {
@@ -172,7 +169,6 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
   const superDraw = useToolbarStore(state => state.superDraw);
   const communities = useMapStore(state => state.communities);
   const numDistricts = useMapStore(state => state.mapDocument?.num_districts ?? 0);
-  const isLocalMap = useMapStore(state => state.mapDocument?.map_type === MAP_TYPES.LOCAL);
   const zoneOrder = useZoneOrder();
   const focusFilter = useFocusFilter(numDistricts, singleZone == null && mapMode !== MAP_MODES.COI);
   const summaryStatConfig = summaryStatLabels.find(f => f.value === summaryType);
@@ -190,14 +186,6 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
     isVoterHistory && pov === 'rep'
       ? columnConfigs.map(c => ({...c, column: c.column.replace('_dem', '_rep')}))
       : columnConfigs;
-  // An election's header tells the point-of-view party's share across the
-  // whole map, the baseline each district's share reads against.
-  const electionHint = (column: string) => {
-    const share = demographyService.universeTotals?.[`${column}_pct` as keyof SummaryRecord];
-    if (typeof share !== 'number' || !Number.isFinite(share)) return undefined;
-    const party = pov === 'dem' ? 'Democratic' : 'Republican';
-    return `${isLocalMap ? 'Map-wide' : 'Statewide'}: ${formatNumber(share, numberFormats[TABLE_DISPLAY_MODES.SHARE])} ${party}`;
-  };
 
   useEffect(() => {
     if (
@@ -239,7 +227,9 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
           summaryType,
           coalitionGroups,
         })
-      : undefined;
+      : isVoterHistory
+        ? (demographyService.universeTotals ?? undefined) // the whole map's two-party shares
+        : undefined;
 
   const baseRows: DemographyTableDataRow[] = (() => {
     if (singleZone != null) {
@@ -361,7 +351,6 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
             <DemographyTableHeader
               columnConfigs={effectiveColumnConfigs}
               zoneHeader={mapMode === MAP_MODES.COI ? 'Community' : 'District'}
-              headerHint={isVoterHistory ? electionHint : undefined}
             />
             <DemographyTableBody
               rows={rows}
@@ -386,7 +375,6 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
 const DemographyTableHeader: React.FC<DemographyTableHeaderProps> = ({
   columnConfigs,
   zoneHeader = 'District',
-  headerHint,
 }) => {
   return (
     <Table.Header>
@@ -401,13 +389,7 @@ const DemographyTableHeader: React.FC<DemographyTableHeaderProps> = ({
               key={i}
             >
               <Flex justify="end" align="center" gap="1">
-                {headerHint?.(f.column) ? (
-                  <Tooltip content={headerHint(f.column)}>
-                    <span className="cursor-help">{f.label}</span>
-                  </Tooltip>
-                ) : (
-                  <span>{f.label}</span>
-                )}
+                <span>{f.label}</span>
                 {f.tooltip && (
                   <Tooltip content={f.tooltip}>
                     <span className="inline-flex text-gray-600">
