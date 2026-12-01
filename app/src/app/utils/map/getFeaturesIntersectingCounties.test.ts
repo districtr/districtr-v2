@@ -5,6 +5,8 @@ import {demographyService} from '../demography/demographyService';
 import {useMapStore} from '@store/mapStore';
 import {useMapControlsStore} from '@store/mapControlsStore';
 import {useOverlayStore} from '@store/overlayStore';
+import {useAssignmentsStore} from '@store/assignmentsStore';
+import {useToolbarStore} from '@store/toolbarStore';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {MAP_MODES} from '@constants/map/mode';
 
@@ -25,6 +27,8 @@ beforeEach(() => {
     mapOptions: {...state.mapOptions, disallowPaintOver: false, lockPaintedAreas: []},
   }));
   useOverlayStore.setState({paintConstraint: null});
+  useToolbarStore.setState({superDraw: false});
+  useAssignmentsStore.setState({zoneAssignments: new Map()});
 });
 
 afterEach(() => {
@@ -45,5 +49,51 @@ describe('getFeaturesIntersectingCounties', () => {
     demographyService.hash = 'healed';
     getFiltered.mockImplementation(() => rows('P'));
     expect(brush()?.map(f => f.id)).toEqual(['P']);
+  });
+
+  // #872: each click filters against the locks and assignments as they are now.
+  describe('a second click in the same county', () => {
+    const ids = () => brush()?.map(f => f.id);
+    const setZone = (zone: number, lock: number[] = []) =>
+      useMapControlsStore.setState(state => ({
+        selectedZone: zone,
+        mapOptions: {...state.mapOptions, lockPaintedAreas: lock},
+      }));
+
+    beforeEach(() => {
+      spyOn(demographyService, 'getFiltered').mockImplementation(() => rows('a', 'b'));
+      useToolbarStore.setState({superDraw: true});
+      useMapControlsStore.setState({activeTool: ACTIVE_TOOLS.BRUSH});
+    });
+
+    test('skips a district locked since the first', () => {
+      useAssignmentsStore.setState({zoneAssignments: new Map([['b', 2]])});
+      setZone(1);
+      expect(ids()).toEqual(['a', 'b']);
+      setZone(1, [2]);
+      expect(ids()).toEqual(['a']);
+    });
+
+    test('skips units the first painted, with Disallow paint over on', () => {
+      useMapControlsStore.setState(state => ({
+        mapOptions: {...state.mapOptions, disallowPaintOver: true},
+      }));
+      expect(ids()).toEqual(['a', 'b']);
+      useAssignmentsStore.setState({
+        zoneAssignments: new Map([
+          ['a', 1],
+          ['b', 1],
+        ]),
+      });
+      setZone(2);
+      expect(ids()).toEqual([]);
+    });
+
+    test('paints once the selected district is no longer locked', () => {
+      setZone(1, [1]);
+      expect(ids()).toEqual([]);
+      setZone(2, [1]);
+      expect(ids()).toEqual(['a', 'b']);
+    });
   });
 });
