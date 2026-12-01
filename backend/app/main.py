@@ -263,10 +263,12 @@ async def record_request(request: Request, call_next):
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
         if duration > 30:
+            # Path capped: the log driver splits a line past 16 KB, and the
+            # next piece could start with client text (infra/monitoring.ts).
             logger.warning(
                 "SLOW %s %s %s %.1fs",
                 request.method,
-                request.url.path,
+                request.url.path[:500],
                 status,
                 duration,
             )
@@ -276,7 +278,10 @@ async def record_request(request: Request, call_next):
 async def db_operational_error_handler(request: Request, exc: OperationalError):
     msg = str(exc.orig) if exc.orig else str(exc)
     if "statement timeout" in msg or "lock timeout" in msg:
-        logger.warning("DB TIMEOUT %s %s — %s", request.method, request.url.path, msg)
+        # Path capped, as in record_request's SLOW line.
+        logger.warning(
+            "DB TIMEOUT %s %s — %s", request.method, request.url.path[:500], msg
+        )
         return JSONResponse(status_code=504, content={"detail": "Database timeout"})
     logger.error("DB ERROR %s %s — %s", request.method, request.url.path, msg)
     return JSONResponse(status_code=500, content={"detail": "Database error"})
