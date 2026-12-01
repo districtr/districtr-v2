@@ -68,7 +68,14 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
               onChange={e => setPassword(e.target.value)}
               disabled={passwordSaved}
               className="flex-1"
-              placeholder={password || 'Enter a password for your map'}
+              // No local copy (another device, cleared storage): say a password
+              // exists rather than invite a different one that will 409.
+              placeholder={
+                password ||
+                (mapDocument.password_required
+                  ? 'A password is already set. Enter it to share with it'
+                  : 'Enter a password for your map')
+              }
             />
             {passwordSaved ? (
               <Button variant="soft" onClick={() => setShowPassword(p => !p)}>
