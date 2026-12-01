@@ -248,7 +248,7 @@ def _run_nightly() -> None:
             refresh_stale_plans()
         except Exception as e:
             # No traceback: its last line is str(e), which can hold document
-            # UUIDs; _safe_reason strips them.
+            # UUIDs; _safe_reason never reads str(e).
             logger.error("Nightly stats refresh crashed: %s", _safe_reason(e))
 
 

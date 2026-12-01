@@ -6,8 +6,8 @@ it during a run.
 - **ALB access logs** (`infra/alb.ts`): S3 bucket + `accessLogs` on the ALB.
   Per-request server-side latency, queried with Athena (this directory).
 - **CloudWatch dashboard** `districtr-prod-stress-test` (`infra/monitoring.ts`):
-  ECS CPU/memory/task count, ALB requests/latency percentiles/5xx, RDS.
-  No new alarms.
+  ECS CPU/memory/task count, ALB requests/latency percentiles/5xx, RDS, and
+  backend p95 latency by route. The alarms a run can trip are listed below.
 - **`/_debug/cache` snapshots**: manual runbook below — deliberately not in Pulumi.
 
 ## Athena over ALB access logs
@@ -94,6 +94,7 @@ Likely to fire:
 |---|---|---|
 | `districtr-prod-backend-memory-high` | ECS memory avg > 85% for 2×5 min | Eval load fills the in-RAM graph cache — the expected suspect |
 | `districtr-prod-db-cpu-high` | RDS CPU avg > 80% for 2×5 min | Concurrent COPY writes + assignment reads |
+| `districtr-prod-backend-errors` | any backend log line starting `ERROR` in 5 min | DB errors and unhandled exceptions under load (pool timeouts, 500s) |
 
 Possible if things go wrong (also the run's abort criteria):
 

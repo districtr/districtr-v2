@@ -145,9 +145,12 @@ export function createMonitoring(
   // Backend ERROR lines: logger.error/exception (basicConfig's "ERROR:name:")
   // and uvicorn's "ERROR:    Exception in ASGI application". Replaces the
   // alerting Sentry did; the lines themselves are in the backend log group.
-  // Anchored to the start of the line: access and SLOW lines carry the
+  // Anchored to the start of the line: SLOW and DB TIMEOUT lines carry the
   // client's path, so an unanchored "ERROR:" lets anyone page us with
-  // GET /ERROR:. awslogs sends each stdout line as its own event.
+  // GET /ERROR:. awslogs sends each stdout line as its own event, so no log
+  // line may embed a client string that can hold a newline; and since lines
+  // over 16 KB are split, uvicorn's access log (a quoted path) is off
+  // (backend/Dockerfile).
   const appNamespace = `Districtr/${config.environment}`;
   new aws.cloudwatch.LogMetricFilter(`${name}-backend-errors`, {
     name: `${name}-backend-errors`,
@@ -170,11 +173,12 @@ export function createMonitoring(
     evaluationPeriods: 1,
     threshold: 0,
     comparisonOperator: "GreaterThanThreshold",
-    alarmDescription: "Backend logged an ERROR; search the backend log group for \"ERROR:\"",
+    alarmDescription:
+      "Backend logged an ERROR; filter the backend log group with %^ERROR%, or in Logs Insights: filter Status >= 500 | stats count() by Route",
   });
 
-  // One pane of glass for stress-test runs (see infra/athena/OBSERVABILITY.md).
-  // Dashboard only — deliberately no new alarms.
+  // One pane of glass for stress-test runs (see infra/athena/OBSERVABILITY.md),
+  // and the everyday per-route latency view.
   new aws.cloudwatch.Dashboard(`${name}-stress-test-dashboard`, {
     dashboardName: `${name}-stress-test`,
     dashboardBody: pulumi
@@ -239,7 +243,8 @@ export function createMonitoring(
               ["AWS/RDS", "FreeableMemory", "DBInstanceIdentifier", dbId, {stat: "Minimum"}],
             ]),
             // Per-route latency from the backend's EMF request lines
-            // (record_request in app/main.py), one line per route.
+            // (record_request in app/main.py), one line per route. Index 8
+            // is left for #854's EBS burst-balance widget.
             widget(
               9,
               "Backend p95 latency by route (ms)",

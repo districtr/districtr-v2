@@ -5,8 +5,9 @@ import {useEffect} from 'react';
 
 export default function GlobalError({error}: {error: Error & {digest?: string}}) {
   useEffect(() => {
-    // ponytail: browser console only; no client error reporting since Sentry
-    // was removed. Add a beacon to the backend if crashes go unnoticed.
+    // ponytail: browser console only; nothing reports client errors. A
+    // beacon to the backend would also need window error/unhandledrejection
+    // listeners: this boundary sees only render errors reaching the root.
     console.error(error);
   }, [error]);
 

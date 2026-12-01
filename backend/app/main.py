@@ -13,6 +13,7 @@ import anyio
 import json
 import msgpack
 import psutil
+import sys
 import time
 
 from sqlalchemy.exc import (
@@ -203,16 +204,20 @@ async def add_security_headers(request: Request, call_next):
 
 # Deployed stacks only: locally it would print a JSON line per request.
 EMIT_REQUEST_METRICS = settings.ENVIRONMENT in ("production", "qa")
-# The method is client-chosen, so made-up ones share one metric.
+# Clients choose the method, so it's kept only when the matched route accepts
+# it (or, with no route, when it's a standard one); anything else is "OTHER".
 METRIC_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 
 
 def request_metric(route: str, status: int, latency_ms: float) -> str:
-    """One CloudWatch Embedded Metric Format line. Printed to stdout, the
+    """One CloudWatch Embedded Metric Format line. Written to stdout, the
     awslogs driver ships it and CloudWatch turns it into a per-route Latency
-    metric in namespace Districtr/<environment>, with no SDK or agent. `route`
-    is the method and path template, never the raw path, so document ids can't
-    mint a metric each (CloudWatch bills per dimension value)."""
+    metric in namespace Districtr/<environment>, with no SDK or agent
+    (infra/monitoring.ts reads both names). `route` is the method and path
+    template, never the raw path, so document ids can't mint a metric each
+    (CloudWatch bills per dimension value). `Status` is a property, not a
+    dimension, for the same reason; Logs Insights still finds the routes
+    behind an error alarm: filter Status >= 500 | stats count() by Route."""
     return json.dumps(
         {
             "_aws": {
@@ -235,28 +240,36 @@ def request_metric(route: str, status: int, latency_ms: float) -> str:
 @app.middleware("http")
 async def record_request(request: Request, call_next):
     start = time.monotonic()
-    response = await call_next(request)
-    duration = time.monotonic() - start
-    if EMIT_REQUEST_METRICS:
-        # Routing fills scope["route"] in place during call_next.
-        route = request.scope.get("route")
-        template = getattr(route, "path", None) or "unmatched"
-        method = request.method if request.method in METRIC_METHODS else "OTHER"
-        print(
-            request_metric(
-                f"{method} {template}", response.status_code, duration * 1000
-            ),
-            flush=True,
-        )
-    if duration > 30:
-        logger.warning(
-            "SLOW %s %s %s %.1fs",
-            request.method,
-            request.url.path,
-            response.status_code,
-            duration,
-        )
-    return response
+    # call_next re-raises an unhandled exception, which goes out as a 500.
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        duration = time.monotonic() - start
+        if EMIT_REQUEST_METRICS:
+            # Routing fills scope["route"] in place during call_next. No route
+            # ("unmatched"): 404s, slash redirects, CORS preflights and
+            # maintenance 503s, all answered without one.
+            route = request.scope.get("route")
+            allowed = getattr(route, "methods", None) or METRIC_METHODS
+            method = request.method if request.method in allowed else "OTHER"
+            template = getattr(route, "path", None) or "unmatched"
+            line = request_metric(f"{method} {template}", status, duration * 1000)
+            # One write: print() writes the newline separately, and the two
+            # workers' lines then merge on the shared pipe. Not the logger:
+            # its "INFO:name:" prefix would break the JSON.
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        if duration > 30:
+            logger.warning(
+                "SLOW %s %s %s %.1fs",
+                request.method,
+                request.url.path,
+                status,
+                duration,
+            )
 
 
 @app.exception_handler(OperationalError)

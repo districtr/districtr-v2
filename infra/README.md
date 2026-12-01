@@ -90,7 +90,7 @@ Every AWS service this project uses, what it does here, and where it's defined:
 | **RDS** | PostgreSQL + PostGIS (gp3, encrypted, Multi-AZ on prod), Pulumi-generated password | `database.ts` |
 | **SSM Parameter Store** | Secrets (SecureString) and `…/meta/*-image-tag` pointers, injected into task definitions | `backendtask.ts`, `frontend.ts`, `cms.ts` |
 | **KMS** | Encrypts Pulumi config secrets (`alias/districtr-pulumi-secrets`) and the SSM SecureStrings | secrets provider, `scripts/bootstrap.sh` |
-| **CloudWatch** | Log groups (backend / frontend / migrate / cms / cms-migrate), Container Insights (prod), metric alarms | `cluster.ts`, `monitoring.ts` |
+| **CloudWatch** | Log groups (backend / frontend / migrate / cms / cms-migrate), Container Insights (prod), metric alarms, the backend's per-route `Latency` metric (EMF, namespace `Districtr/<environment>`) and its `ERROR`-line metric filter | `cluster.ts`, `monitoring.ts` |
 | **SNS** | Alarm fan-out to email | `monitoring.ts` |
 | **EventBridge Scheduler** | Daily (06:00 UTC) one-off ECS task checking S3 graph comprehensiveness, alerting via SNS | `graphcheck.ts` |
 | **Athena** | Per-endpoint latency/error queries over the ALB access logs (table DDL + canned queries; see `athena/OBSERVABILITY.md`) | `athena/` |
