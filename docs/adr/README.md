@@ -37,7 +37,7 @@ What follows, including what a later change would have to undo.
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | 2026-09-08 | Accepted |
 | [0002](0002-founding-stack.md) | Founding stack | 2024-07-20 | Accepted |
 | [0003](0003-founding-data-model.md) | Founding data model | 2024-07-24 – 2024-09-11 | Accepted |
-| [0004](0004-sentry-monitoring.md) | Sentry for error monitoring | 2024-07-18 | Accepted |
+| [0004](0004-sentry-monitoring.md) | Sentry for error monitoring | 2024-07-18 | Superseded by 0074 |
 | [0005](0005-docker-compose-dev-env.md) | Docker Compose as the standard development environment | 2024-09-23 | Accepted |
 | [0006](0006-shatter-parent-child-model.md) | Two-level parent/child model for shattering | 2024-10-16 | Accepted. Amended by 0052 |
 | [0007](0007-plain-object-store-state.md) | Map instance behind a getter; `Set`/`Map` stay in store state | 2024-10-17 | Accepted |
@@ -103,3 +103,4 @@ What follows, including what a later change would have to undo.
 | [0071](0071-compactness-exemplars-sampled.md) | Compactness exemplars are a seeded sample of the 118th Congress districts | 2026-11-12 | Accepted |
 | [0072](0072-maintenance-mode-gates-the-api.md) | Maintenance mode gates the API with a polled per-worker flag | 2026-11-18 | Accepted. Amends 0042. Amended by 0073 |
 | [0073](0073-cms-feature-flags.md) | CMS feature flags ride the site-settings snapshot and fail open | 2026-11-18 | Accepted. Amends 0072 |
+| [0074](0074-cloudwatch-replaces-sentry.md) | CloudWatch replaces Sentry | 2026-11-30 | Accepted. Supersedes 0004 |

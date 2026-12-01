@@ -38,4 +38,7 @@ COPY . ./
 # keep-alive lets the server close connections the ALB is reusing -> 502s.
 # Workers share graph memory via the mmap disk cache (GRAPH_CACHE_PATH),
 # so extra workers do not duplicate the big graph arrays.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--timeout-keep-alive", "130", "--workers", "2"]
+# No access log: the EMF line in record_request covers each request, and the
+# ALB access logs keep URL and client. A long quoted path also split the
+# access line past 16 KB, letting a client start a log event with "ERROR".
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--timeout-keep-alive", "130", "--workers", "2", "--no-access-log"]

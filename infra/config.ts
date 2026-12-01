@@ -35,7 +35,8 @@ export const config = {
   isProd,
   /** Resource name prefix, e.g. districtr-dev. */
   name: `districtr-${stack}`,
-  /** Value of the backend ENVIRONMENT var; gates Sentry init and friends. */
+  /** Value of the backend ENVIRONMENT var; also names the app's CloudWatch
+   * namespace, Districtr/<environment>. */
   environment: cfg.get("environment") ?? (isProd ? "production" : "qa"),
 
   // Domains. The ALB serves the app on appDomain (+ extraDomains) and the

@@ -30,14 +30,15 @@ session gate exist. Steps:
 
 - [ ] **Notify alarm recipients** (`alarmEmails` in `Pulumi.prod.yaml`:
       dhalpern@, gfang@, peter@) of the run window. Likely to fire:
-      `districtr-prod-backend-memory-high` (ECS mem >85%) and
-      `districtr-prod-db-cpu-high` (RDS CPU >80%); each also sends an OK
-      email when it clears. Table in `infra/athena/OBSERVABILITY.md`.
-- [ ] **Sentry quota**: tracing is sampled at `SENTRY_TRACES_SAMPLE_RATE`
-      (backend task env var, default 1.0). Expected load ≈ 35 rps × 900 s ≈
-      30k transactions + profiles. Check remaining Sentry quota; if tight,
-      lower the rate via the task env var (config flip + service restart) —
-      decide before the run.
+      `districtr-prod-backend-memory-high` (ECS mem >85%),
+      `districtr-prod-db-cpu-high` (RDS CPU >80%) and
+      `districtr-prod-backend-errors` (any backend ERROR line); each also
+      sends an OK email when it clears. Table in
+      `infra/athena/OBSERVABILITY.md`.
+- [ ] **Per-route latency**: confirm CloudWatch metrics has
+      `Districtr/production` → `Latency` by `Route` (the backend's EMF
+      request lines). The dashboard's "Backend p95 latency by route" widget
+      reads it.
 - [ ] **RDS snapshot**: confirm a recent automated snapshot exists
       (`aws rds describe-db-snapshots --db-instance-identifier <prod-db> --query 'DBSnapshots[-1].SnapshotCreateTime'`).
 - [ ] **Deploy observability** (deferred until run day): `cd infra && pulumi preview --stack prod`

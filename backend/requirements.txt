@@ -24,7 +24,6 @@ certifi==2024.7.4
     #   pyogrio
     #   pyproj
     #   requests
-    #   sentry-sdk
 cffi==1.16.0
     # via cryptography
 cfgv==3.4.0
@@ -170,7 +169,6 @@ requests==2.33.1
 s3transfer==0.10.2
     # via boto3
 scipy==1.17.1
-sentry-sdk==2.10.0
 shapely==2.1.2
     # via geopandas
 six==1.16.0
@@ -206,7 +204,6 @@ urllib3==2.2.2
     # via
     #   botocore
     #   requests
-    #   sentry-sdk
 uvicorn==0.29.0
 uvloop==0.19.0
 virtualenv==20.29.2

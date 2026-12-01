@@ -13,6 +13,7 @@ import anyio
 import json
 import msgpack
 import psutil
+import sys
 import time
 
 from sqlalchemy.exc import (
@@ -33,7 +34,6 @@ from sqlalchemy import bindparam
 from sqlmodel import ARRAY
 from datetime import datetime
 from uuid import uuid4
-import sentry_sdk
 from app.assignments import (
     duplicate_document_assignments,
     duplicate_document_community_assignments,
@@ -144,24 +144,6 @@ from ._sanitize import (
 )
 
 
-def _traces_sampler(context: dict) -> float:
-    # Every open tab polls site settings once a minute; tracing those would
-    # drown out the rest.
-    if context.get("asgi_scope", {}).get("path") == "/api/cms/site_settings":
-        return 0
-    return settings.SENTRY_TRACES_SAMPLE_RATE
-
-
-if settings.ENVIRONMENT in ("production", "qa"):
-    sentry_sdk.init(
-        dsn="https://b14aae02017e3a9c425de4b22af7dd0c@o4507623009091584.ingest.us.sentry.io/4507623009746944",
-        traces_sampler=_traces_sampler,
-        # relative to the traced rate, so one knob scales both
-        profiles_sample_rate=1.0,
-        environment=settings.ENVIRONMENT.value,
-    )
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Sync-route concurrency; default 40 would cap below the DB pool
@@ -220,29 +202,91 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
+# Deployed stacks only: locally it would print a JSON line per request.
+EMIT_REQUEST_METRICS = settings.ENVIRONMENT in ("production", "qa")
+# Clients choose the method, so it's kept only when the matched route accepts
+# it (or, with no route, when it's a standard one); anything else is "OTHER".
+METRIC_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+
+def request_metric(route: str, status: int, latency_ms: float) -> str:
+    """One CloudWatch Embedded Metric Format line. Written to stdout, the
+    awslogs driver ships it and CloudWatch turns it into a per-route Latency
+    metric in namespace Districtr/<environment>, with no SDK or agent
+    (infra/monitoring.ts reads both names). `route` is the method and path
+    template, never the raw path, so document ids can't mint a metric each
+    (CloudWatch bills per dimension value). `Status` is a property, not a
+    dimension, for the same reason; Logs Insights still finds the routes
+    behind an error alarm: filter Status >= 500 | stats count() by Route."""
+    return json.dumps(
+        {
+            "_aws": {
+                "Timestamp": int(time.time() * 1000),
+                "CloudWatchMetrics": [
+                    {
+                        "Namespace": f"Districtr/{settings.ENVIRONMENT.value}",
+                        "Dimensions": [["Route"]],
+                        "Metrics": [{"Name": "Latency", "Unit": "Milliseconds"}],
+                    }
+                ],
+            },
+            "Route": route,
+            "Latency": round(latency_ms, 1),
+            "Status": status,
+        }
+    )
+
+
+def log_path(request: Request) -> str:
+    """The request path for a log line, capped and with control characters
+    escaped. The %^ERROR% alarm (infra/monitoring.ts) matches the start of a
+    log event, and the log driver starts a new event at a newline or past
+    16 KB, so a client path must never supply either."""
+    return request.url.path[:500].encode("unicode_escape").decode()
+
+
 @app.middleware("http")
-async def log_slow_requests(request: Request, call_next):
+async def record_request(request: Request, call_next):
     start = time.monotonic()
-    response = await call_next(request)
-    duration = time.monotonic() - start
-    if duration > 30:
-        logger.warning(
-            "SLOW %s %s %s %.1fs",
-            request.method,
-            request.url.path,
-            response.status_code,
-            duration,
-        )
-    return response
+    # call_next re-raises an unhandled exception, which goes out as a 500.
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        duration = time.monotonic() - start
+        if EMIT_REQUEST_METRICS:
+            # Routing fills scope["route"] in place during call_next. No route
+            # ("unmatched"): 404s, slash redirects, CORS preflights and
+            # maintenance 503s, all answered without one.
+            route = request.scope.get("route")
+            allowed = getattr(route, "methods", None) or METRIC_METHODS
+            method = request.method if request.method in allowed else "OTHER"
+            template = getattr(route, "path", None) or "unmatched"
+            line = request_metric(f"{method} {template}", status, duration * 1000)
+            # One write: print() writes the newline separately, and the two
+            # workers' lines then merge on the shared pipe. Not the logger:
+            # its "INFO:name:" prefix would break the JSON.
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        if duration > 30:
+            logger.warning(
+                "SLOW %s %s %s %.1fs",
+                request.method,
+                log_path(request),
+                status,
+                duration,
+            )
 
 
 @app.exception_handler(OperationalError)
 async def db_operational_error_handler(request: Request, exc: OperationalError):
     msg = str(exc.orig) if exc.orig else str(exc)
     if "statement timeout" in msg or "lock timeout" in msg:
-        logger.warning("DB TIMEOUT %s %s — %s", request.method, request.url.path, msg)
+        logger.warning("DB TIMEOUT %s %s — %s", request.method, log_path(request), msg)
         return JSONResponse(status_code=504, content={"detail": "Database timeout"})
-    logger.error("DB ERROR %s %s — %s", request.method, request.url.path, msg)
+    logger.error("DB ERROR %s %s — %s", request.method, log_path(request), msg)
     return JSONResponse(status_code=500, content={"detail": "Database error"})
 
 

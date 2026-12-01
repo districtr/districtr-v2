@@ -6,15 +6,18 @@ it during a run.
 - **ALB access logs** (`infra/alb.ts`): S3 bucket + `accessLogs` on the ALB.
   Per-request server-side latency, queried with Athena (this directory).
 - **CloudWatch dashboard** `districtr-prod-stress-test` (`infra/monitoring.ts`):
-  ECS CPU/memory/task count, ALB requests/latency percentiles/5xx, RDS.
-  No new alarms.
+  ECS CPU/memory/task count, ALB requests/latency percentiles/5xx, RDS, and
+  backend p95 latency by route. The alarms a run can trip are listed below.
 - **`/_debug/cache` snapshots**: manual runbook below — deliberately not in Pulumi.
 
 ## Athena over ALB access logs
 
-CloudWatch cannot give per-endpoint latency (`TargetResponseTime` is
-per-target-group); the access logs can — each line carries the URL,
-`target_processing_time`, and status code.
+`TargetResponseTime` is per target group, so it can't split latency by
+endpoint. Two sources can: the backend's per-route `Latency` metric
+(namespace `Districtr/<environment>`, from its EMF request lines; live, but
+timed inside the app) and these access logs (each line carries the URL,
+`target_processing_time` and status code; ~5 min behind, but they include
+time a request waits before the app picks it up).
 
 One-time setup (Athena console or CLI, region `us-east-2`):
 
@@ -91,6 +94,7 @@ Likely to fire:
 |---|---|---|
 | `districtr-prod-backend-memory-high` | ECS memory avg > 85% for 2×5 min | Eval load fills the in-RAM graph cache — the expected suspect |
 | `districtr-prod-db-cpu-high` | RDS CPU avg > 80% for 2×5 min | Concurrent COPY writes + assignment reads |
+| `districtr-prod-backend-errors` | any backend log line starting `ERROR` in 5 min | DB errors and unhandled exceptions under load (pool timeouts, 500s) |
 
 Possible if things go wrong (also the run's abort criteria):
 

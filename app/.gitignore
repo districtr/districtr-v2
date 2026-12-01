@@ -35,5 +35,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# Sentry Config File
+# Sentry wizard's build-plugin token (Sentry is gone, but an old checkout may
+# still hold one, and nobody can revoke it)
 .env.sentry-build-plugin
+

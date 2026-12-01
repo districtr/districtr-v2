@@ -28,7 +28,7 @@ name: AWS Preview
 #   - the two PR labels
 #
 # Required repo SECRETS (frontend build): RECAPTCHA_SITE_KEY,
-#   RECAPTCHA_V3_SITE_KEY, NEXT_PUBLIC_MAPTILER_API_KEY, SENTRY_AUTH_TOKEN.
+#   RECAPTCHA_V3_SITE_KEY, NEXT_PUBLIC_MAPTILER_API_KEY.
 
 on:
   pull_request:
@@ -351,7 +351,6 @@ jobs:
           VPC_ID: ${{ steps.alb.outputs.vpc_id }}
           LISTENER_ARN: ${{ steps.alb.outputs.listener_arn }}
           REGISTRY: ${{ steps.ecr.outputs.registry }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           RECAPTCHA_SITE_KEY: ${{ secrets.RECAPTCHA_SITE_KEY }}
           RECAPTCHA_V3_SITE_KEY: ${{ secrets.RECAPTCHA_V3_SITE_KEY }}
           NEXT_PUBLIC_MAPTILER_API_KEY: ${{ secrets.NEXT_PUBLIC_MAPTILER_API_KEY }}
@@ -377,7 +376,7 @@ jobs:
           NEXT_PUBLIC_CMS_URL=${CMS_URL}
           NEXT_PUBLIC_BUILD_TAG=${GITHUB_SHA}
           EOF
-            docker build --secret id=SENTRY_AUTH_TOKEN,env=SENTRY_AUTH_TOKEN -t "$IMAGE" app
+            docker build -t "$IMAGE" app
             docker push "$IMAGE"
           fi
 
