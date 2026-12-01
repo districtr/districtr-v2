@@ -237,6 +237,14 @@ def request_metric(route: str, status: int, latency_ms: float) -> str:
     )
 
 
+def log_path(request: Request) -> str:
+    """The request path for a log line, capped and with control characters
+    escaped. The %^ERROR% alarm (infra/monitoring.ts) matches the start of a
+    log event, and the log driver starts a new event at a newline or past
+    16 KB, so a client path must never supply either."""
+    return request.url.path[:500].encode("unicode_escape").decode()
+
+
 @app.middleware("http")
 async def record_request(request: Request, call_next):
     start = time.monotonic()
@@ -263,12 +271,10 @@ async def record_request(request: Request, call_next):
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
         if duration > 30:
-            # Path capped: the log driver splits a line past 16 KB, and the
-            # next piece could start with client text (infra/monitoring.ts).
             logger.warning(
                 "SLOW %s %s %s %.1fs",
                 request.method,
-                request.url.path[:500],
+                log_path(request),
                 status,
                 duration,
             )
@@ -278,12 +284,9 @@ async def record_request(request: Request, call_next):
 async def db_operational_error_handler(request: Request, exc: OperationalError):
     msg = str(exc.orig) if exc.orig else str(exc)
     if "statement timeout" in msg or "lock timeout" in msg:
-        # Path capped, as in record_request's SLOW line.
-        logger.warning(
-            "DB TIMEOUT %s %s — %s", request.method, request.url.path[:500], msg
-        )
+        logger.warning("DB TIMEOUT %s %s — %s", request.method, log_path(request), msg)
         return JSONResponse(status_code=504, content={"detail": "Database timeout"})
-    logger.error("DB ERROR %s %s — %s", request.method, request.url.path, msg)
+    logger.error("DB ERROR %s %s — %s", request.method, log_path(request), msg)
     return JSONResponse(status_code=500, content={"detail": "Database error"})
 
 

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from fastapi import Request
 from fastapi.testclient import TestClient
 from uvicorn.logging import DefaultFormatter
 
@@ -87,3 +88,13 @@ def test_error_lines_start_with_error_for_the_alarm():
     uvicorn_fmt = DefaultFormatter("%(levelprefix)s %(message)s", use_colors=False)
     record = logging.LogRecord("uvicorn.error", logging.ERROR, "", 0, "x", None, None)
     assert uvicorn_fmt.format(record).startswith("ERROR:")
+
+
+def test_log_path_cannot_start_a_log_event():
+    """Paths reach WARNING lines; a newline or a 16 KB line would let the
+    client choose the start of the next log event, which the alarm reads."""
+    scope = {"type": "http", "headers": [], "query_string": b""}
+    for path in ["/a\nERROR:x", "/a\x0bERROR:x", "/a\u2028ERROR:x", "/" + "!" * 20000]:
+        logged = main.log_path(Request({**scope, "path": path}))
+        assert len(logged) <= 2000
+        assert logged.isprintable() and logged.isascii()
