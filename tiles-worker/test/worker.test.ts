@@ -48,7 +48,7 @@ describe('requests Workers Cache would skip', () => {
     ['a POST', TILE, {method: 'POST'}],
     ['an Authorization header', TILE, {headers: {Authorization: 'Bearer x'}}],
     ['a padded tile number', '/tilesets/mt.pmtiles/3/01/2.mvt', undefined],
-    ['a key outside tilesets/', '/other/mt.pmtiles', undefined],
+    ['a key outside tilesets/ and basemaps/', '/other/mt.pmtiles', undefined],
     ['a key in a subfolder', '/tilesets/a/mt.pmtiles', undefined],
   ])('%s gets a 404 before the limiter and R2', async (_name, path, init) => {
     const response = await get(path, init as RequestInit | undefined);
@@ -150,6 +150,13 @@ describe('tiles', () => {
     const response = await get(TILE);
     expect(response.status).toBe(404);
     expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(bucketReads).toBeGreaterThan(0);
+  });
+
+  test('a basemap tile reads R2 like a district tile', async () => {
+    const response = await get('/basemaps/20240325.pmtiles/3/1/2.mvt');
+    expect(response.status).toBe(404);
+    expect(limiterKeys.length).toBe(1);
     expect(bucketReads).toBeGreaterThan(0);
   });
 

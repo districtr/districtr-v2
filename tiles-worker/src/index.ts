@@ -11,9 +11,10 @@ import {
 //   /tilesets/tx.pmtiles                  TileJSON
 //   /tilesets/tx.parent.pmtiles           the same for the parent-only archive
 //   /tilesets/tx.pmtiles/{z}/{x}/{y}.mvt  one tile, still compressed as stored
+//   /basemaps/20240325.pmtiles            the Protomaps basemap, read the same way
 // Numbers must be canonical, so /09/… can't add a second cache entry for /9/….
 const ROUTE =
-  /^\/(tilesets\/[\w.-]+\.pmtiles)(?:\/(0|[1-9]\d*)\/(0|[1-9]\d*)\/(0|[1-9]\d*)\.mvt)?$/;
+  /^\/((?:tilesets|basemaps)\/[\w.-]+\.pmtiles)(?:\/(0|[1-9]\d*)\/(0|[1-9]\d*)\/(0|[1-9]\d*)\.mvt)?$/;
 
 // Workers Cache (wrangler.jsonc) serves repeats without running the Worker. Its key
 // includes the Worker version, so a deploy purges Cloudflare's copy; browsers keep theirs.
