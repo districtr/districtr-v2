@@ -45,8 +45,10 @@ export const SaveShareModal: React.FC<{
   const sharingMode = useSaveShareStore(state => state.sharingMode);
   const sharePassword = useSaveShareStore(state => state.password);
   const passwordError = useSaveShareStore(state => state.passwordError);
-  // Without a password, the editable share link contains the secret UUID.
-  const isSecretEditLink = sharingMode === ACCESS_STATES.EDIT && !sharePassword;
+  // Without a password, the editable share link contains the secret UUID. A plan
+  // with a password never gets that link (generateLink asks for the password).
+  const isSecretEditLink =
+    sharingMode === ACCESS_STATES.EDIT && !sharePassword && !mapDocument?.password_required;
 
   const handleCopy = async () => {
     if (!mapDocument?.public_id) return;
