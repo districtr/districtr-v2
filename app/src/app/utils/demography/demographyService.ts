@@ -179,7 +179,8 @@ class DemographyService {
   } = {};
 
   /**
-   * Universe-wide totals (full geography rollup) for COI mode comparison.
+   * Universe-wide totals (full geography rollup): COI mode comparison and the
+   * elections table's Overall row.
    */
   universeTotals: SummaryRecord | null = null;
 

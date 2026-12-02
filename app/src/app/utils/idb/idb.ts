@@ -65,8 +65,14 @@ export class DocumentsDB extends Dexie {
     }
   }
 
+  /** Whole-record write. Most callers (paint flushes, saves, loads) don't know
+   * the share password, so one they leave out is kept from the stored copy;
+   * `updatePassword` clears it with "". */
   async updateDocument(document: StoredDocument) {
-    await this.documents.put(document);
+    await this.transaction('rw', this.documents, async () => {
+      const current = await this.documents.get(document.id);
+      await this.documents.put({...document, password: document.password ?? current?.password});
+    });
   }
 
   /**
@@ -81,7 +87,7 @@ export class DocumentsDB extends Dexie {
     return await this.transaction('rw', this.documents, async () => {
       const current = await this.documents.get(document.id);
       if (!current || current.clientLastUpdated === expected) {
-        await this.documents.put(document);
+        await this.documents.put({...document, password: document.password ?? current?.password});
         return true;
       }
       await this.documents.put({
