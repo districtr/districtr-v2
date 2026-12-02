@@ -50,6 +50,7 @@ describe('requests Workers Cache would skip', () => {
     ['a padded tile number', '/tilesets/mt.pmtiles/3/01/2.mvt', undefined],
     ['a key outside tilesets/ and basemaps/', '/other/mt.pmtiles', undefined],
     ['a key in a subfolder', '/tilesets/a/mt.pmtiles', undefined],
+    ['a style outside basemaps/', '/tilesets/streets.json', undefined],
   ])('%s gets a 404 before the limiter and R2', async (_name, path, init) => {
     const response = await get(path, init as RequestInit | undefined);
     expect(response.status).toBe(404);
@@ -101,6 +102,34 @@ describe('the miss limiter', () => {
   ])('IPv6 client %s counts by its /64', async (ip, key) => {
     await get(TILE, from(ip));
     expect(limiterKeys).toEqual([key]);
+  });
+});
+
+describe('basemap styles', () => {
+  test('a style points its relative sources at this host, for an hour in browsers', async () => {
+    const stored = {
+      version: 8,
+      sources: {
+        protomaps: {type: 'vector', url: '/basemaps/20240325.pmtiles'},
+        satellite: {type: 'raster', url: 'https://api.maptiler.com/tiles.json'},
+      },
+    };
+    bucketGet = async () => ({json: async () => structuredClone(stored)});
+    const response = await get('/basemaps/streets-basemap-style.json');
+    expect(response.status).toBe(200);
+    const style = await response.json();
+    expect(style.sources.protomaps.url).toBe('https://tiles.test/basemaps/20240325.pmtiles');
+    expect(style.sources.satellite.url).toBe('https://api.maptiler.com/tiles.json');
+    expect(response.headers.get('content-type')).toBe('application/json');
+    expect(response.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(limiterKeys.length).toBe(1);
+  });
+
+  test('a missing style gets an uncached 404', async () => {
+    const response = await get('/basemaps/streets-basemap-style.json');
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toBe('no-store');
   });
 });
 

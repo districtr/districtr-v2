@@ -12,9 +12,11 @@ import {
 //   /tilesets/tx.parent.pmtiles           the same for the parent-only archive
 //   /tilesets/tx.pmtiles/{z}/{x}/{y}.mvt  one tile, still compressed as stored
 //   /basemaps/20240325.pmtiles            the Protomaps basemap, read the same way
+//   /basemaps/streets-basemap-style.json  a basemap style, its relative source urls on this host
 // Numbers must be canonical, so /09/… can't add a second cache entry for /9/….
 const ROUTE =
   /^\/((?:tilesets|basemaps)\/[\w.-]+\.pmtiles)(?:\/(0|[1-9]\d*)\/(0|[1-9]\d*)\/(0|[1-9]\d*)\.mvt)?$/;
+const STYLE = /^\/(basemaps\/[\w.-]+\.json)$/;
 
 // Workers Cache (wrangler.jsonc) serves repeats without running the Worker. Its key
 // includes the Worker version, so a deploy purges Cloudflare's copy; browsers keep theirs.
@@ -102,7 +104,7 @@ function clientKey(ip: string): string {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const match = url.pathname.match(ROUTE);
+    const match = url.pathname.match(ROUTE) ?? url.pathname.match(STYLE);
     // Workers Cache skips anything but a plain GET/HEAD and keys on the query string, so
     // these would read R2 on every request. MapLibre never sends them.
     // Workers Cache also keys on a few forwarding headers (X-Forwarded-Host, Forwarded
@@ -136,6 +138,21 @@ export default {
     }
     const source = new R2Source(env.BUCKET, key);
     try {
+      if (key.endsWith('.json')) {
+        const object = await env.BUCKET.get(key);
+        if (!object) return notFound();
+        // Both Workers read one bucket, so a style names the basemap archive by path
+        // (/basemaps/20240325.pmtiles) and each Worker points it at itself. Kept by browsers
+        // for an hour and never by Cloudflare, like the TileJSON below and for its reason.
+        const style = await object.json<{sources?: Record<string, {url?: string}>}>();
+        for (const source of Object.values(style.sources ?? {})) {
+          if (source.url?.startsWith('/')) source.url = url.origin + source.url;
+        }
+        return respond(JSON.stringify(style), {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'private, max-age=3600',
+        });
+      }
       if (z === undefined) {
         // Kept by browsers for an hour and never by Cloudflare (`private`): the tile URLs
         // inside name this request's origin, and Cloudflare's cache key ignores the host,
