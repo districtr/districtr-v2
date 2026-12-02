@@ -1,6 +1,6 @@
 'use client';
 import React, {useState} from 'react';
-import {Button, DropdownMenu, Text} from '@radix-ui/themes';
+import {Button, DropdownMenu, Spinner, Text} from '@radix-ui/themes';
 import {CaretDownIcon, MixIcon} from '@radix-ui/react-icons';
 import {useMapStore} from '@store/mapStore';
 import {useUiHintStore} from '@store/uiHintStore';
@@ -28,6 +28,9 @@ export const MapActionsDropdown: React.FC<{
   handleMetadataChange: (updates: Partial<DocumentMetadata>) => Promise<void>;
 }> = ({handleMetadataChange}) => {
   const [modal, setModal] = useState<'share' | 'colors' | 'reorder' | null>(null);
+  // An export saves, waits for the server to build the file, then downloads it in
+  // the page before handing it to the browser: seconds with no browser feedback.
+  const [exporting, setExporting] = useState(false);
   const isCommunityMode = useMapControlsStore(state => state.mapMode) === MAP_MODES.COI;
   const reorderFlag = useFeatureFlag('reorderDistricts');
   const mapDocument = useMapStore(state => state.mapDocument);
@@ -79,6 +82,17 @@ export const MapActionsDropdown: React.FC<{
       : mapDocument?.public_id;
 
   const downloadExport = async (exportType: string) => {
+    if (!exportId || exporting) return;
+    setExporting(true);
+    setNotification({importance: 2, type: 'notification', message: 'Preparing your export…'});
+    try {
+      await runExport(exportType);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const runExport = async (exportType: string) => {
     if (!exportId) return;
     // Save first so the export reflects local edits — but only for editors.
     // On failure just abort: handlePutAssignments already surfaced
@@ -148,7 +162,7 @@ export const MapActionsDropdown: React.FC<{
               }`}
               data-testid="map-actions-trigger"
             >
-              <MixIcon />
+              {exporting ? <Spinner /> : <MixIcon />}
               {/* Icon-only on phones to keep the topbar to one row. */}
               <span className="hidden md:inline">Map actions</span>
               <CaretDownIcon />
@@ -186,7 +200,7 @@ export const MapActionsDropdown: React.FC<{
             </DropdownMenu.Item>
           )}
           <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger disabled={!exportId}>
+            <DropdownMenu.SubTrigger disabled={!exportId || exporting}>
               Export assignments
             </DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent>
