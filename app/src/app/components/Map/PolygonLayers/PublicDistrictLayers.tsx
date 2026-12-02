@@ -14,9 +14,14 @@ import {
 import {DEFAULT_BLOCK_LAYER_ORDER} from '@constants/map/layerRenderConfig';
 import {useColorScheme} from '@/app/hooks/useColorScheme';
 import {useMapStore} from '@store/mapStore';
+import {useMapControlsStore} from '@store/mapControlsStore';
 
 export const PublicDistrictLayers: React.FC = () => {
   const colorScheme = useColorScheme();
+  // "Painted districts" off hides the districts' fill and outlines, as in Draw.
+  const visibility = useMapControlsStore(state =>
+    state.mapOptions.showPaintedDistricts === false ? 'none' : 'visible'
+  );
   // The highlight is drawn from the store's list alone, so the map can show no
   // highlight that the list does not hold. A feature's `path` is its district.
   const hoveredZones = useMapStore(state => state.hoveredPublicZones);
@@ -28,6 +33,7 @@ export const PublicDistrictLayers: React.FC = () => {
         id={CANONICAL_LAYER_IDS.PUBLIC.FILL}
         source={PUBLIC_SOURCE_ID}
         type="fill"
+        layout={{visibility}}
         paint={{
           'fill-color': ZONE_LABEL_STYLE(colorScheme),
           'fill-opacity': OVERLAY_OPACITY,
@@ -38,6 +44,7 @@ export const PublicDistrictLayers: React.FC = () => {
         id={CANONICAL_LAYER_IDS.PUBLIC.OUTLINE}
         source={PUBLIC_SOURCE_ID}
         type="line"
+        layout={{visibility}}
         paint={{
           'line-color': '#555',
           'line-width': 1.5,
