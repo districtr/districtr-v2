@@ -1,21 +1,23 @@
 import gzip
 import csv
+from datetime import datetime, timedelta, timezone
 import io
 import json as json_mod
 import logging
 import re
 import msgpack
 from enum import Enum
+from time import monotonic, sleep
 from uuid import uuid4
 from typing import Callable, NewType
 
-from fastapi import BackgroundTasks
-from sqlalchemy import text, update, Table, MetaData, func
-from sqlalchemy import bindparam, Text
+from fastapi import BackgroundTasks, HTTPException, status
+from sqlalchemy import text, update
+from sqlalchemy import bindparam
 from sqlalchemy.types import UUID
 from sqlmodel import Session, select, Float
 
-from app.constants import GERRY_DB_SCHEMA, PUBLIC_SCHEMA
+from app.constants import GERRY_DB_SCHEMA
 from typing import Iterable, Sequence
 from fastapi import Response
 from app.models import (
@@ -30,7 +32,6 @@ from app.thumbnails.main import generate_thumbnail, THUMBNAIL_BUCKET
 from app.core.config import settings, s3_environment_folder
 from app.core.db import engine
 
-metadata = MetaData()
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
@@ -292,111 +293,84 @@ def update_districtrmap(
     return updated_districtrmap
 
 
+def build_shatterable_view(
+    session: Session, parent_layer: str, child_layer: str, view_name: str
+) -> list[str]:
+    """Create `gerrydb.<view_name>` as the parent layer's rows UNION ALL the child's.
+
+    The view carries every column of the two layers except geometry and
+    `ogc_fid`; the layers must carry exactly the same set. The view is analyzed
+    so the planner has statistics for it immediately. Returns the columns.
+    """
+    parent = assert_safe_ident(parent_layer)
+    child = assert_safe_ident(child_layer)
+    view = assert_safe_ident(view_name)
+
+    def view_columns(table: str) -> list[str]:
+        return list(
+            session.execute(
+                text(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = :schema
+                      AND table_name = :name
+                      AND data_type != 'USER-DEFINED'
+                      AND udt_name != 'geometry'
+                      AND column_name != 'ogc_fid'
+                    ORDER BY ordinal_position
+                    """
+                ),
+                {"schema": GERRY_DB_SCHEMA, "name": table},
+            ).scalars()
+        )
+
+    columns = view_columns(parent)
+    child_columns = view_columns(child)
+    missing = sorted(set(columns) - set(child_columns))
+    if missing:
+        raise ValueError(f"Child layer {child} lacks parent columns: {missing}")
+    child_only = sorted(set(child_columns) - set(columns))
+    if child_only:
+        raise ValueError(f"Parent layer {parent} lacks child columns: {child_only}")
+
+    column_sql = ", ".join(_quote_ident(c) for c in columns)
+    session.execute(
+        text(
+            f"CREATE MATERIALIZED VIEW {GERRY_DB_SCHEMA}.{view} AS "
+            f"SELECT {column_sql} FROM {GERRY_DB_SCHEMA}.{parent} "
+            f"UNION ALL "
+            f"SELECT {column_sql} FROM {GERRY_DB_SCHEMA}.{child}"
+        )
+    )
+    session.execute(text(f"ANALYZE {GERRY_DB_SCHEMA}.{view}"))
+    return columns
+
+
 def create_shatterable_gerrydb_view(
     session: Session,
     parent_layer: str,
     child_layer: str,
     gerrydb_table_name: str,
 ) -> None:
-    stmt = text(
-        "CALL create_shatterable_gerrydb_view(:parent_layer_name, :child_layer_name, :gerrydb_table_name)"
-    ).bindparams(
-        bindparam(key="parent_layer_name", type_=Text),
-        bindparam(key="child_layer_name", type_=Text),
-        bindparam(key="gerrydb_table_name", type_=Text),
-    )
+    """Register `gerrydb_table_name` in `gerrydbtable` and build its shatterable view.
+
+    The registration comes first, so a name that is already taken fails before
+    any view is built.
+    """
     session.execute(
-        stmt,
-        {
-            "parent_layer_name": parent_layer,
-            "child_layer_name": child_layer,
-            "gerrydb_table_name": gerrydb_table_name,
-        },
+        text(
+            "INSERT INTO gerrydbtable (created_at, uuid, name) "
+            "VALUES (now(), gen_random_uuid(), :name)"
+        ),
+        {"name": gerrydb_table_name},
     )
-
-
-def create_parent_child_edges(
-    session: Session,
-    districtr_map_uuid: str,
-    force: bool = False,
-) -> None:
-    """
-    Create the parent child edges for a given gerrydb map.
-
-    Args:
-        session: The database session.
-        districtr_map_uuid: The UUID of the districtr map.
-        force: If True, drop any previously loaded edges for this map and
-            recreate them instead of raising when they already exist.
-    """
-    stmt = select(DistrictrMap).where(DistrictrMap.uuid == districtr_map_uuid)
-    map_row = session.exec(stmt).one_or_none()
-
-    if not map_row:
-        raise ValueError(f"No districtrmap found for UUID: {districtr_map_uuid}")
-
-    parent_layer, child_layer = (map_row.parent_layer, map_row.child_layer)
-    if not parent_layer or not child_layer:
-        raise ValueError("Districtr map must have both parent_layer and child_layer")
-
-    # Check not already loaded
-    count_stmt = text(
-        """
-        SELECT COUNT(*) > 0 FROM parentchildedges edges
-        WHERE edges.districtr_map = :uuid
-        """
+    build_shatterable_view(
+        session,
+        parent_layer=parent_layer,
+        child_layer=child_layer,
+        view_name=gerrydb_table_name,
     )
-    previously_loaded = session.execute(
-        count_stmt, {"uuid": districtr_map_uuid}
-    ).scalar_one()
-
-    uuid_str = str(districtr_map_uuid)
-    partition_name = f"parentchildedges_{uuid_str}"
-
-    if previously_loaded:
-        if not force:
-            raise ValueError(
-                f"Relationships for districtr_map {districtr_map_uuid} already loaded"
-            )
-        logger.warning(
-            f"Relationships for districtr_map {districtr_map_uuid} already loaded; "
-            "force=True, dropping existing partition and reloading"
-        )
-        # Dropping the partition removes its rows, allowing the CREATE TABLE
-        # below to recreate the partition from scratch.
-        session.execute(text(f"DROP TABLE IF EXISTS {_quote_ident(partition_name)}"))
-
-    create_sql = text(
-        f"CREATE TABLE {_quote_ident(partition_name)} "
-        f"PARTITION OF parentchildedges FOR VALUES IN ('{uuid_str}')"
-    )
-    session.execute(create_sql)
-
-    # Use the session's connection for partition reflection so we see the
-    # just-created table in the same transaction (other connections would not).
-    conn = session.connection()
-    parent = Table(parent_layer, metadata, schema=GERRY_DB_SCHEMA, autoload_with=conn)
-    child = Table(child_layer, metadata, schema=GERRY_DB_SCHEMA, autoload_with=conn)
-    partition = Table(
-        partition_name, metadata, schema=PUBLIC_SCHEMA, autoload_with=conn
-    )
-
-    spatial_join = func.ST_Contains(
-        parent.c.geometry, func.ST_PointOnSurface(child.c.geometry)
-    )
-    stmt = partition.insert().from_select(
-        ["created_at", "districtr_map", "parent_path", "child_path"],
-        select(
-            func.now(),
-            bindparam("uuid"),
-            parent.c.path,
-            child.c.path,
-        )
-        .select_from(parent)
-        .join(child, spatial_join),
-    )
-
-    session.execute(stmt, params={"uuid": districtr_map_uuid})
 
 
 def add_extent_to_districtrmap(
@@ -616,6 +590,23 @@ def add_districtr_map_to_map_group(
         session.commit()
 
 
+def _json_build_object_sql(pairs: list[str]) -> str:
+    """Build a JSON-object SQL expression from "'key', value" pair strings.
+
+    Postgres caps variadic functions at 100 arguments, so a single
+    json_build_object() breaks past 50 columns. Chunk into ≤50 pairs and
+    concatenate the jsonb pieces, casting back to json at the end.
+    """
+    chunks = [pairs[i : i + 50] for i in range(0, len(pairs), 50)]
+    joined = " || ".join(f"jsonb_build_object({', '.join(c)})" for c in chunks)
+    return f"({joined})::json"
+
+
+# Wait budget matches the ALB idle timeout: past it the client is gone.
+STATS_LOCK_POLL_SECONDS = 1.0
+STATS_LOCK_WAIT_SECONDS = 120.0
+
+
 def update_or_select_district_stats(
     session: Session,
     document_id: str,
@@ -635,6 +626,7 @@ def update_or_select_district_stats(
     geometry as native JSON (`ST_AsGeoJSON(...)::json`) so callers don't have
     to re-parse a stringified payload.
     """
+    public_id = None  # names the plan in logs; the document UUID never goes in one
     try:
         # Identify the zones that need rebuilding by comparing current
         # assignments against whatever rows are already cached.
@@ -678,6 +670,23 @@ def update_or_select_district_stats(
 
         # Fast path: every current zone is cached and unassigned is present.
         if not missing_zones and cached_unassigned is not None:
+            # Mark the plan as read, at most once a day, so the nightly
+            # eviction (ADR 0069) keeps plans people still open. Touches
+            # district_unions only: document.updated_at drives save-conflict
+            # checks and must not move on a read.
+            if min(r["updated_at"] for r in cached_rows) < datetime.now(
+                timezone.utc
+            ) - timedelta(days=1):
+                # SKIP LOCKED: never wait on a concurrent eviction or touch.
+                session.execute(
+                    text(
+                        "UPDATE document.district_unions SET updated_at = now() "
+                        "WHERE id IN (SELECT id FROM document.district_unions "
+                        "WHERE document_id = :document_id FOR UPDATE SKIP LOCKED)"
+                    ).bindparams(bindparam(key="document_id", type_=UUIDType)),
+                    {"document_id": document_id},
+                )
+                session.commit()
             return [DistrictUnionsResponse.model_validate(r) for r in cached_rows]
 
         # Need the gerrydb table + columns for any rebuild work.
@@ -694,6 +703,7 @@ def update_or_select_district_stats(
             )
             .where(Document.document_id == document_id)
         ).one()
+        public_id = doc_row.public_id
         gerrydb_table = doc_row.gerrydb_table_name
         parent_layer = doc_row.parent_layer
 
@@ -703,17 +713,26 @@ def update_or_select_district_stats(
             demo_cols = get_gerrydb_numeric_cols(session, gerrydb_table)
             if demo_cols:
                 json_pairs = [f"'{col}', SUM(demo.{col})" for col in demo_cols]
-                demographic_json = f"json_build_object({', '.join(json_pairs)})"
+                demographic_json = _json_build_object_sql(json_pairs)
 
-        # Serialize concurrent cache rebuilds at the document level: a loser
-        # blocks here instead of computing an expensive spatial union it will
-        # lose to ON CONFLICT. After acquiring the lock, re-check the cache —
-        # the winner may have already warmed it.
+        # One rebuild per document; losers poll rather than block, since a
+        # blocked waiter holds a pooled connection and trips the 15s
+        # lock_timeout (core/db.py). Once locked, re-check the cache — the
+        # winner may have warmed it.
         if missing_zones and doc_row.public_id is not None:
-            session.execute(
-                text("SELECT pg_advisory_xact_lock(:key)"),
+            deadline = monotonic() + STATS_LOCK_WAIT_SECONDS
+            while not session.execute(
+                text("SELECT pg_try_advisory_xact_lock(:key)"),
                 {"key": doc_row.public_id},
-            )
+            ).scalar_one():
+                # Free the connection while sleeping (no caller has pending writes).
+                session.rollback()
+                sleep(STATS_LOCK_POLL_SECONDS)
+                if monotonic() >= deadline:
+                    raise HTTPException(
+                        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                        detail="District stats are still being computed; retry shortly",
+                    )
             post_lock_rows = (
                 session.execute(
                     text(
@@ -802,9 +821,9 @@ def update_or_select_district_stats(
             except Exception:
                 sp.rollback()
                 logger.info(
-                    "ST_CoverageUnion failed for document %s zones %s; "
+                    "ST_CoverageUnion failed for plan %s zones %s; "
                     "falling back to ST_UnaryUnion",
-                    document_id,
+                    public_id,
                     list(missing_zones),
                 )
                 result = session.execute(
@@ -857,7 +876,7 @@ def update_or_select_district_stats(
             safe_parent_layer = assert_safe_ident(parent_layer)
             # demo_cols already validated by get_gerrydb_numeric_cols
             total_json_pairs = [f"'{col}', SUM({col})" for col in demo_cols]
-            total_json = f"json_build_object({', '.join(total_json_pairs)})"
+            total_json = _json_build_object_sql(total_json_pairs)
             total_sql = (
                 f"SELECT {total_json} AS demographic_data "
                 f"FROM gerrydb.{safe_parent_layer}"
@@ -955,8 +974,11 @@ def update_or_select_district_stats(
         return returned_rows
 
     except Exception as e:
+        # Type only: SQLAlchemy messages carry the bound document UUID.
         logger.error(
-            f"Failed to update district unions for document {document_id}: {e}"
+            "Failed to update district unions for plan %s: %s",
+            public_id,
+            type(e).__name__,
         )
         raise
 
@@ -994,16 +1016,19 @@ def _stats_object_key(public_id: int | str) -> str:
 def publish_district_stats_to_s3(
     document_id: str,
     public_id: int | str,
-) -> None:
-    """Background task: rebuild stats + upload to S3 + stamp stats_published_at.
+) -> bool:
+    """Rebuild stats + upload to S3 + stamp stats_published_at. Returns
+    whether it published (False: no S3, plan gone, or already fresh).
 
-    Owns its own session because FastAPI background tasks must not share the
-    request-scoped session (closed at teardown — would leak the checkout).
+    Runs as a request background task (/stats, submissions) and from the
+    nightly refresh (app/stats_refresh.py). Owns its own session because
+    background tasks must not share the request-scoped session (closed at
+    teardown — would leak the checkout).
     """
     s3 = settings.get_s3_client()
-    bucket = settings.R2_BUCKET_NAME
+    bucket = settings.AWS_S3_BUCKET
     if s3 is None or bucket is None:
-        return
+        return False
 
     with Session(engine) as owned_session:
         # Read freshness snapshot before any work. In test environments the
@@ -1017,7 +1042,7 @@ def publish_district_stats_to_s3(
             {"document_id": document_id},
         ).first()
         if not doc_snap:
-            return
+            return False
         # Thundering-herd guard — skip if another task already published
         # a fresh object for this document.
         if (
@@ -1025,7 +1050,7 @@ def publish_district_stats_to_s3(
             and doc_snap.assignments_updated_at is not None
             and doc_snap.stats_published_at >= doc_snap.assignments_updated_at
         ):
-            return
+            return False
         # Snapshot the assignments timestamp before rebuilding so the stamp
         # reflects what we built from, not when we finished. If a save commits
         # mid-publish its newer assignments_updated_at will still exceed our
@@ -1035,6 +1060,19 @@ def publish_district_stats_to_s3(
         rows = update_or_select_district_stats(
             owned_session, document_id, BackgroundTasks()
         )
+        # Check again after the rebuild, which may have waited on the
+        # per-plan lock behind another publish of this plan (viewers who
+        # arrive together each queue one). If that one has stamped this
+        # snapshot by now, skip the duplicate thumbnail and upload.
+        published_at = owned_session.execute(
+            text(
+                "SELECT stats_published_at FROM document.document "
+                "WHERE document_id = :document_id"
+            ).bindparams(bindparam(key="document_id", type_=UUIDType)),
+            {"document_id": document_id},
+        ).scalar_one_or_none()
+        if published_at is not None and published_at >= snap_ts:
+            return False
         # Call thumbnail directly — passing BackgroundTasks() would swallow the enqueue.
         if any(r.zone is not None and r.geometry is not None for r in rows):
             generate_thumbnail(document_id=document_id, out_directory=THUMBNAIL_BUCKET)
@@ -1063,6 +1101,7 @@ def publish_district_stats_to_s3(
             {"document_id": document_id, "ts": snap_ts},
         )
         owned_session.commit()
+        return True
 
 
 def stats_cdn_url(public_id: int | str, cache_buster: str | None = None) -> str | None:

@@ -8,23 +8,41 @@ import {ANONYMOUS_DOCUMENT_ID} from '@/app/constants/document/limits';
 import {ACCESS_STATES} from '@constants/document/state';
 import {DocumentMetadata} from '@utils/api/apiHandlers/types';
 import {SaveShareModal} from '../Toolbar/SaveShareModal/SaveShareModal';
+import {ColorChangeModal} from '../Toolbar/ColorChangeModal';
+import {ReorderDistrictsModal} from '../Toolbar/ReorderDistrictsModal';
+import {useMapControlsStore} from '@store/mapControlsStore';
+import {MAP_MODES} from '@constants/map/mode';
 import {useDraftStatusHelperDismissal} from '@components/sidebar/DraftStatusHelper';
 import {fetchWithSession} from '@utils/api/session';
 import {HelpTip, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
 import {useMapSaveStatus} from '@/app/hooks/useMapSaveStatus';
+import {useMapMetadata} from '@/app/hooks/useMapMetadata';
+import {canSubmitDraft, getDraftSubmission} from '@/app/utils/draftSubmissions';
+import {useDraftSubmissionStore} from '@store/draftSubmissionStore';
+import {useFeatureFlag} from '@store/featureFlagStore';
 
 /** Consolidated "Map actions" menu for the editor topbar: share, export,
- * and reset in one dropdown. Saving lives in the topbar SaveButton;
+ * district colors, and reset in one dropdown. Saving lives in the topbar SaveButton;
  * Visual settings sit next to the toolbar (sidebar or mobile dock). */
 export const MapActionsDropdown: React.FC<{
   handleMetadataChange: (updates: Partial<DocumentMetadata>) => Promise<void>;
 }> = ({handleMetadataChange}) => {
-  const [modal, setModal] = useState<'share' | null>(null);
+  const [modal, setModal] = useState<'share' | 'colors' | 'reorder' | null>(null);
+  const isCommunityMode = useMapControlsStore(state => state.mapMode) === MAP_MODES.COI;
+  const reorderFlag = useFeatureFlag('reorderDistricts');
   const mapDocument = useMapStore(state => state.mapDocument);
   const access = useMapStore(state => state.mapStatus?.access);
   const handleReset = useMapStore(state => state.handleReset);
   const setNotification = useMapStore(state => state.setNotification);
   const {save} = useMapSaveStatus();
+  // Maps started from a portal carry a draft submission. Once the map is
+  // ready to share, the user can submit from here as well as from Map
+  // Details, so declining the prompt doesn't hide the action.
+  const draftStatus = useMapMetadata()?.draft_status;
+  const draftSubmission = getDraftSubmission(mapDocument?.document_id);
+  const openSubmitPrompt = useDraftSubmissionStore(state => state.openPrompt);
+  const showSubmitToPortal =
+    access === ACCESS_STATES.EDIT && canSubmitDraft(draftSubmission, draftStatus);
 
   const notifyExportFailed = (reason: string) =>
     setNotification({
@@ -36,7 +54,7 @@ export const MapActionsDropdown: React.FC<{
 
   // Defer past the dropdown's close so Radix doesn't leave pointer-events:none
   // stuck on the body when a dialog opens from onSelect.
-  const openModal = (which: 'share') => setTimeout(() => setModal(which), 0);
+  const openModal = (which: 'share' | 'colors' | 'reorder') => setTimeout(() => setModal(which), 0);
 
   // "Share your map" guide: pulses this trigger, then the Share item.
   const guideTarget = useUiHintStore(state => state.guideTargets[0]);
@@ -71,7 +89,11 @@ export const MapActionsDropdown: React.FC<{
     }
     // Fetch via the session-aware client (plain anchor navigation can't attach
     // the X-Districtr-Session header) and save the blob through a transient
-    // anchor. Filename comes from the backend's Content-Disposition.
+    // anchor. The backend names the file "{public_id}_{ExportType}_{timestamp}.{ext}"
+    // (exports/main.py) — public_id is numeric (no underscores), so splitting
+    // on the first "_" cleanly separates it from the "{ExportType}_{timestamp}.{ext}"
+    // suffix, which is always kept as-is. The public_id prefix is swapped for the
+    // user's own plan name when set; dropped entirely (not replaced) when not.
     try {
       const response = await fetchWithSession(
         `${process.env.NEXT_PUBLIC_API_URL}/api/document/${exportId}/export?export_type=${exportType}`
@@ -80,9 +102,22 @@ export const MapActionsDropdown: React.FC<{
         notifyExportFailed(`${response.status}`);
         return;
       }
-      const filename =
-        response.headers.get('Content-Disposition')?.match(/filename="?([^";]+)"?/)?.[1] ??
-        `districtr-export-${exportId}.${exportType.toLowerCase()}`;
+      const backendFilename = response.headers
+        .get('Content-Disposition')
+        ?.match(/filename="?([^";]+)"?/)?.[1];
+      const underscoreIndex = backendFilename?.indexOf('_') ?? -1;
+      const suffix =
+        backendFilename && underscoreIndex >= 0
+          ? backendFilename.slice(underscoreIndex + 1)
+          : (backendFilename ?? `${exportType}.${exportType.toLowerCase()}`);
+      const planName = mapDocument?.map_metadata?.name?.trim();
+      const safeName = planName
+        ? planName
+            .replace(/[^a-zA-Z0-9-_ ]/g, '')
+            .trim()
+            .replace(/\s+/g, '-')
+        : '';
+      const filename = safeName ? `${safeName}_${suffix}` : suffix;
       const url = URL.createObjectURL(await response.blob());
       const a = document.createElement('a');
       a.href = url;
@@ -135,6 +170,21 @@ export const MapActionsDropdown: React.FC<{
           >
             Share map
           </DropdownMenu.Item>
+          {showSubmitToPortal && (
+            <DropdownMenu.Item
+              className="cursor-pointer"
+              data-testid="submit-to-portal"
+              onSelect={() => {
+                const id = mapDocument?.document_id;
+                // Defer past the dropdown's close, like openModal above: opening
+                // the dialog synchronously makes it restore the dropdown's
+                // pointer-events:none on the body, freezing the map editor.
+                if (id) setTimeout(() => openSubmitPrompt(id), 0);
+              }}
+            >
+              Submit to portal
+            </DropdownMenu.Item>
+          )}
           <DropdownMenu.Sub>
             <DropdownMenu.SubTrigger disabled={!exportId}>
               Export assignments
@@ -144,7 +194,7 @@ export const MapActionsDropdown: React.FC<{
                 className="cursor-pointer"
                 onSelect={() => downloadExport('BlockAssignmentsCSV')}
               >
-                Unit assignments (CSV)
+                Block assignments (CSV)
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 className="cursor-pointer"
@@ -166,13 +216,31 @@ export const MapActionsDropdown: React.FC<{
               </DropdownMenu.Item>
             </DropdownMenu.SubContent>
           </DropdownMenu.Sub>
+          {!isCommunityMode && (
+            <DropdownMenu.Item
+              className="cursor-pointer"
+              disabled={!mapDocument?.document_id || access === ACCESS_STATES.READ}
+              onSelect={() => openModal('colors')}
+            >
+              Customize district colors
+            </DropdownMenu.Item>
+          )}
+          {!isCommunityMode && reorderFlag && (
+            <DropdownMenu.Item
+              className="cursor-pointer"
+              disabled={!mapDocument?.document_id || access === ACCESS_STATES.READ}
+              onSelect={() => openModal('reorder')}
+            >
+              Reorder districts
+            </DropdownMenu.Item>
+          )}
           {guideDismissed && (
             <DropdownMenu.Item
               className="cursor-pointer"
               onSelect={restoreGuide}
               data-testid="show-map-guide"
             >
-              Show map guide
+              Show hints
             </DropdownMenu.Item>
           )}
           <DropdownMenu.Separator />
@@ -184,8 +252,8 @@ export const MapActionsDropdown: React.FC<{
             </DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent>
               <Text size="2" className="w-[50vw] max-w-60 p-3">
-                Are you sure? This will reset all zone assignments and broken geographies.{' '}
-                <b>Resetting your map cannot be undone.</b>
+                Are you sure? This will reset all zone assignments, broken geographies and district
+                labels. <b>Resetting your map cannot be undone.</b>
               </Text>
               <DropdownMenu.Item onClick={handleReset} color="red">
                 Reset map
@@ -199,6 +267,8 @@ export const MapActionsDropdown: React.FC<{
         onClose={() => setModal(null)}
         handleMetadataChange={handleMetadataChange}
       />
+      <ColorChangeModal open={modal === 'colors'} onClose={() => setModal(null)} />
+      <ReorderDistrictsModal open={modal === 'reorder'} onClose={() => setModal(null)} />
     </>
   );
 };

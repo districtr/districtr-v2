@@ -2,6 +2,7 @@
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useMapStore} from '@/app/store/mapStore';
 import {useOverlayStore} from '@/app/store/overlayStore';
+import {useIsSingleCounty} from '@/app/hooks/useIsSingleCounty';
 import {GEODATA_URL} from '@/app/utils/api/constants';
 import {FilterSpecification} from 'maplibre-gl';
 import {useMemo} from 'react';
@@ -11,6 +12,8 @@ import {
   SENTINEL_EMPTY_VALUE,
   HIGHLIGHT_LINE_COLOR,
   HIGHLIGHT_LINE_WIDTH,
+  HIGHLIGHT_MASK_COLOR,
+  HIGHLIGHT_MASK_OPACITY,
 } from '@/app/constants/map/layerStyle';
 import {HIGHLIGHT_FILL_COLOR, SELECTED_LINE_STYLE} from '@/app/constants/map/overlayLayerStyles';
 import {
@@ -24,6 +27,7 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
   const hoveredCountyGeoid = useMapControlsStore(state => state.hoveredCountyGeoid);
   const paintConstraint = useOverlayStore(state => state.paintConstraint);
   const documentCountyFilter = useMapStore(state => state.mapDocument?.county_filter);
+  const isSingleCounty = useIsSingleCounty();
   const countyMaskId =
     paintConstraint?.overlayId === COUNTY_SOURCE_ID ? paintConstraint.featureId : null;
   // Counties kept visible: an active county paint mask wins; otherwise the
@@ -48,6 +52,11 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
       false,
     ] as FilterSpecification;
   }, [mapOptions.stateFipsSet]);
+
+  // Single-county maps have no county lines worth drawing (and county paint
+  // is already unavailable there). A county-filtered document still needs its
+  // dim mask, and its demography is pre-filtered so it often reads as single-county.
+  if (isSingleCounty && !documentCountyFilter?.length) return null;
 
   return (
     <>
@@ -82,6 +91,27 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
             'fill-opacity': 0,
           }}
           filter={countyFilter}
+        />
+        {/* Dims every county but the one highlighted from the evaluation panel. Always
+            mounted, and before the outline, so the outline stays on top of it. */}
+        <Layer
+          id={CANONICAL_LAYER_IDS.COUNTIES.HIGHLIGHT_MASK}
+          beforeId={MAP_LAYER_ANCHOR_IDS.hover}
+          type="fill"
+          source-layer="tl_2023_us_county"
+          paint={{
+            'fill-color': HIGHLIGHT_MASK_COLOR,
+            'fill-opacity': HIGHLIGHT_MASK_OPACITY,
+          }}
+          filter={
+            hoveredCountyGeoid
+              ? ([
+                  'all',
+                  countyFilter,
+                  ['!=', ['get', 'GEOID'], hoveredCountyGeoid],
+                ] as FilterSpecification)
+              : ['==', ['get', 'GEOID'], SENTINEL_EMPTY_VALUE]
+          }
         />
         <Layer
           id={CANONICAL_LAYER_IDS.COUNTIES.HIGHLIGHT}
@@ -143,7 +173,13 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
         )}
         <Layer
           id={CANONICAL_LAYER_IDS.COUNTIES.LABELS}
-          beforeId={mapOptions.prominentCountyNames ? undefined : MAP_LAYER_ANCHOR_IDS.counties}
+          // Above the highlight mask while a county is highlighted, so the mask cuts
+          // through no county name.
+          beforeId={
+            mapOptions.prominentCountyNames || hoveredCountyGeoid
+              ? undefined
+              : MAP_LAYER_ANCHOR_IDS.counties
+          }
           type="symbol"
           source-layer="tl_2023_us_county_label"
           minzoom={6}

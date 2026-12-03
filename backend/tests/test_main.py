@@ -1,9 +1,12 @@
+import hashlib
 import pytest
 from sqlmodel import Session, select
 from app.core.db import get_session
 from app.constants import GERRY_DB_SCHEMA
 from sqlalchemy import text
 import subprocess
+import threading
+import time
 import uuid
 from tests.constants import (
     OGR2OGR_PG_CONNECTION_STRING,
@@ -11,15 +14,21 @@ from tests.constants import (
     GERRY_DB_FIXTURE_NAME,
 )
 from app.utils import create_districtr_map, create_map_group
+from app.evaluation.context import (
+    elections_from_columns,
+    demographic_columns_from_columns,
+)
 from app.core.models import DocumentID
 from pydantic import ValidationError
-from tests.test_utils import handle_full_submission_approve, patch_turnstile
-from datetime import datetime, timezone
+from tests.test_utils import patch_turnstile
+from datetime import datetime, timedelta, timezone
 from fastapi import BackgroundTasks
 import app.evaluation.main as evaluation_main
 from unittest.mock import MagicMock
 from app.evaluation.models import Evaluation
 from app.models import Document
+from app.assignments import assignments_count_and_hash, diff_district_assignments
+from tests.conftest import seed_assignments
 from app.evaluation.registry import (
     Metric,
     CURRENT_PAYLOAD_VERSION,
@@ -399,6 +408,212 @@ def test_put_assignments(client, document_id):
     assert updated_at is not None
 
 
+def _plan_hash(plan: dict) -> str:
+    """The save-check hash, per its spec (assignments_count_and_hash)."""
+    lines = [f"{g}:{'' if z is None else z}" for g, z in sorted(plan.items())]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def test_put_assignments_returns_plan_hash(client, document_id):
+    plan = {"202090441022004": 1, "202090428002008": 1, "200979691001108": 2}
+    response = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id,
+            "assignments": [[g, z] for g, z in plan.items()],
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["assignments_hash"] == _plan_hash(plan)
+
+    response = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id,
+            "assignments": [
+                ["202090441022004", 2],
+                ["202090428002008", 1],
+                ["200979691001109", None],
+            ],
+            "last_updated_at": response.json()["updated_at"],
+        },
+    )
+    assert response.status_code == 200
+    expected = {"202090441022004": 2, "202090428002008": 1, "200979691001109": None}
+    assert response.json()["assignments_inserted"] == 3
+    assert response.json()["assignments_hash"] == _plan_hash(expected)
+    rows = client.get(f"/api/get_assignments/{uuid.UUID(document_id)}").json()
+    assert {r["geo_id"]: r["zone"] for r in rows} == expected
+
+
+# The same plans and digests as hashAssignments' test in the frontend
+# (putUpdateAssignmentsAndVerify.test.ts): change both or neither. The second
+# plan's ids sort differently by byte and by locale.
+HASH_VECTORS = [
+    (
+        {"b": None, "vtd:01": 3, "a1": 2, "a": 1},
+        "5940bf54ee31f2308c3798c6f8914405e299cd0bb429762b62214b89835c6362",
+    ),
+    (
+        {"Z9": 1, "a-1": 2, "a1": None, "a_1": 5, "vtd:A1": 3, "vtd:a1": 4},
+        "c35bdbacd754d1521e7bce3a6eb2b21df9ac2e8f04e9888845f7d607e996e23f",
+    ),
+    ({}, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+]
+
+
+@pytest.mark.parametrize("plan, digest", HASH_VECTORS)
+def test_plan_hash_matches_frontend_vectors(session, document_id, plan, digest):
+    assert _plan_hash(plan) == digest
+    if not plan:
+        # No row hashes like an empty plan.
+        assert assignments_count_and_hash(session, document_id) == (0, digest)
+    seed_assignments(session, document_id, plan)
+    assert assignments_count_and_hash(session, document_id) == (len(plan), digest)
+
+
+def test_diff_district_assignments(session, document_id):
+    stored = {"a": 1, "b": 2, "c": None, "d": 3}
+    seed_assignments(session, document_id, stored)
+    assert diff_district_assignments(session, document_id, dict(stored)) == ([], set())
+    # a moves from 1 to 2, b is dropped, c gets a zone, e is new and unassigned;
+    # d keeps zone 3, so zone 3 stays clean.
+    changed, dirty_zones = diff_district_assignments(
+        session, document_id, {"a": 2, "c": 4, "d": 3, "e": None}
+    )
+    assert changed == ["a", "b", "c", "e"]
+    assert dirty_zones == {1, 2, 4}
+
+
+@pytest.mark.parametrize(
+    "body, detail",
+    [
+        (
+            {"assignments": [["202090441022004", 1], ["202090441022004", 2]]},
+            "Duplicate geo_id",
+        ),
+        ({"assignments": [["202090441022004", "north"]]}, "Invalid zone 'north'"),
+        # Outside a 32-bit integer: the view's cast would fail every later read.
+        ({"assignments": [["202090441022004", 2**31]]}, "Invalid zone 2147483648"),
+    ],
+)
+def test_put_assignments_rejects_bad_bodies(client, document_id, body, detail):
+    response = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id,
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+            **body,
+        },
+    )
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
+    assert client.get(f"/api/get_assignments/{document_id}").json() == []
+
+
+# simple_geos: vtd:…001 = {…001, …005}, vtd:…002 = {…002, …003, …004}, vtd:…003 = {…006}
+P1, P2, P3 = "vtd:000010000001", "vtd:000010000002", "vtd:000010000003"
+B = {i: f"00001000000000{i}" for i in range(1, 7)}
+VALID_SHATTERED = [[P1, 1], [B[2], 1], [B[3], None], [B[4], 2], [P3, 3]]
+
+
+def _new_simple_geos_plan(client):
+    response = client.post(
+        "/api/create_document", json={"districtr_map_slug": "simple_geos"}
+    )
+    assert response.status_code == 201
+    return response.json()["document_id"]
+
+
+def _put(client, document_id, last_updated_at=None, **body):
+    return client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id,
+            "last_updated_at": last_updated_at
+            or datetime.now().astimezone().isoformat(),
+            **body,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "assignments, problem",
+    [
+        ([[P1, 1], [B[1], 1], [B[5], 1]], f"{P1} is saved along with its blocks"),
+        ([[B[2], 1], [B[3], None]], f"{P2} is missing 1 of its 3 blocks"),
+        ([[P1, 1], ["vtd:999", 2]], "aren't in this map (e.g. vtd:999)"),
+    ],
+)
+def test_put_assignments_rejects_broken_shatters(
+    client, simple_shatterable_districtr_map, mock_grid_graph_file, assignments, problem
+):
+    document_id = _new_simple_geos_plan(client)
+    response = _put(client, document_id, assignments=assignments)
+    assert response.status_code == 422
+    assert problem in response.json()["detail"]
+
+
+def test_put_assignments_shatter_check_on_edits(
+    client, simple_shatterable_districtr_map, mock_grid_graph_file
+):
+    document_id = _new_simple_geos_plan(client)
+    response = _put(client, document_id, assignments=VALID_SHATTERED)
+    assert response.status_code == 200, response.json()
+    saved_at = response.json()["updated_at"]
+
+    # Dropping one block of a shattered parent is refused, and rolls back.
+    response = _put(
+        client, document_id, saved_at, assignments=VALID_SHATTERED[:3] + [[P3, 3]]
+    )
+    assert response.status_code == 422
+    assert f"{P2} is missing 1 of its 3 blocks" in response.json()["detail"]
+    rows = client.get(f"/api/get_assignments/{document_id}").json()
+    assert B[4] in {r["geo_id"] for r in rows}
+
+    # Healing (the parent back, its blocks gone) is fine.
+    response = _put(
+        client,
+        document_id,
+        saved_at,
+        assignments=[[P1, 1], [P2, 2], [P3, 3]],
+    )
+    assert response.status_code == 200, response.json()
+
+    # So is shattering P1, if every block comes along.
+    response = _put(
+        client,
+        document_id,
+        response.json()["updated_at"],
+        assignments=[[B[1], 1], [B[5], None], [P2, 2], [P3, 3]],
+    )
+    assert response.status_code == 200, response.json()
+
+
+def test_put_assignments_broken_elsewhere_still_saves(
+    client, session, simple_shatterable_districtr_map, mock_grid_graph_file
+):
+    document_id = _new_simple_geos_plan(client)
+    # P2 was stored with one of its three blocks missing, before saves checked.
+    broken = [[P1, 1], [B[2], 1], [B[3], None]]
+    seed_assignments(session, document_id, broken)
+
+    # An edit that leaves P2 alone saves.
+    response = _put(client, document_id, assignments=broken + [[P3, 3]])
+    assert response.status_code == 200, response.json()
+
+    # An edit to one of P2's blocks is refused until P2 is whole.
+    response = _put(
+        client,
+        document_id,
+        response.json()["updated_at"],
+        assignments=[[P1, 1], [B[2], 2], [B[3], None], [P3, 3]],
+    )
+    assert response.status_code == 422
+    assert f"{P2} is missing 1 of its 3 blocks" in response.json()["detail"]
+
+
 def test_put_assignments_conflict(client, document_no_gerrydb_pop):
     document_id = document_no_gerrydb_pop
     response = client.put(
@@ -491,11 +706,11 @@ def test_put_assignments_twice(client, document_id):
     assert response.status_code == 200
     data = response.json()
     assert data is not None
-    assert len(data) == 2
-    assert data[0]["zone"] == 1
-    assert data[0]["geo_id"] == "202090441022004"
-    assert data[1]["zone"] == 1
-    assert data[1]["geo_id"] == "200979691001108"
+    # get_assignments has no ORDER BY, so compare as a mapping.
+    assert {r["geo_id"]: r["zone"] for r in data} == {
+        "202090441022004": 1,
+        "200979691001108": 1,
+    }
 
 
 def test_patch_reset_assignments(client, document_id):
@@ -505,6 +720,20 @@ def test_patch_reset_assignments(client, document_id):
     assignments = client.get(f"/api/get_assignments/{document_id}")
     assert assignments.status_code == 200
     assert len(assignments.json()) == 0
+
+
+def test_stress_cleanup_deletes_the_plan(client, session, document_id):
+    from stress_test.seed import delete_documents
+
+    test_put_assignments(client, document_id)
+    assert delete_documents(session, [document_id]) == 1
+    left = session.execute(
+        text(
+            "SELECT count(*) FROM document.document_assignments WHERE document_id = :doc"
+        ),
+        {"doc": document_id},
+    ).scalar()
+    assert left == 0
 
 
 def test_list_gerydb_views(client, districtr_maps):
@@ -599,6 +828,55 @@ def test_list_gerydb_views_soft_deleted_map(
     assert result is not None
     assert not result.visible
     assert data[0]["name"] == "Districtr map 1"
+
+
+def test_debug_modules_includes_invisible(client, districtr_maps_soft_deleted):
+    response = client.get("/_debug/modules")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["count"] == len(data["modules"])
+
+    by_name = {m["name"]: m for m in data["modules"]}
+    assert by_name["Districtr map 0"]["visible"] is False
+    assert by_name["Districtr map 1"]["visible"] is True
+    for module in data["modules"]:
+        assert set(module.keys()) == {
+            "districtr_map_slug",
+            "name",
+            "visible",
+            "map_type",
+            "num_districts",
+            "num_districts_modifiable",
+            "elections",
+            "demographic_columns",
+        }
+
+
+def test_debug_modules_demographic_columns(client, request):
+    request.getfixturevalue(GERRY_DB_TOTPOP_FIXTURE_NAME)
+    response = client.get("/_debug/modules")
+    assert response.status_code == 200
+    (module,) = [
+        m
+        for m in response.json()["modules"]
+        if m["name"] == "DistrictMap with TOTPOP view"
+    ]
+    assert module["elections"] == []
+    assert sorted(module["demographic_columns"]) == [
+        "amin_pop_20",
+        "asian_nhpi_pop_20",
+        "bpop_20",
+        "hpop_20",
+        "white_pop_20",
+    ]
+
+
+def test_debug_modules_election_derivation():
+    # No gerrydb fixture carries election columns, so the derivation rules
+    # are checked directly against the column-name conventions.
+    columns = ["pres_2020_dem", "pres_2020_rep", "total_pop_20", "hpop_20"]
+    assert elections_from_columns(columns) == ["pres_2020"]
+    assert demographic_columns_from_columns(columns) == ["hpop_20"]
 
 
 @pytest.fixture(name=GERRY_DB_TOTPOP_FIXTURE_NAME)
@@ -1349,77 +1627,98 @@ def test_new_document_from_block_assignments_unknown_geoids_skipped(
 def test_document_list(
     client, session: Session, document_id_total_vap, document_id_all_stats
 ):
-    response = client.get("/api/documents/list")
+    public_ids = [
+        _public_id_of(client, document_id_all_stats),
+        _public_id_of(client, document_id_total_vap),
+    ]
+    curated = "&".join(f"ids={i}" for i in public_ids)
+
+    # A curated lookup returns exactly the maps named, in that order...
+    response = client.get(f"/api/documents/list?{curated}")
     assert response.status_code == 200
-    data = response.json()
-    assert len(data) > 0
-    assert data[0].get("public_id")
-    # use that ID later
-    public_id = data[0].get("public_id")
+    assert [d["public_id"] for d in response.json()] == public_ids
+    # ...and pages through them.
+    page = client.get(f"/api/documents/list?{curated}&offset=1&limit=1").json()
+    assert [d["public_id"] for d in page] == public_ids[1:]
 
-    # limit 1
-    response = client.get("/api/documents/list?limit=1")
-    assert response.status_code == 200
-    data = response.json()
-    document_1 = data[0]
-    assert len(data) == 1
-
-    # offset 1
-    response = client.get("/api/documents/list?offset=1&limit=1")
-    assert response.status_code == 200
-    data = response.json()
-    document_2 = data[0]
-    assert len(data) == 1
-    # assert not equal previous data
-    assert document_1.get("public_id") != document_2.get("public_id")
-
-    # filter on tags "test"
-    # update metadata to add tag "test"
-    metadata_payload = {
-        "name": "Test Map",
-        "tags": ["test", "map"],
-        "description": "This is a test metadata entry",
-        "event_id": "1234",
-        "draft_status": "ready_to_share",
-    }
-
+    # Submit the map to a portal: a portal gallery lists its finished
+    # submissions (the frozen clone).
     response = client.put(
-        f"/api/document/{document_id_total_vap}/metadata", json=metadata_payload
+        f"/api/document/{document_id_total_vap}/metadata",
+        json={"name": "Test Map", "tags": ["test"], "draft_status": "ready_to_share"},
     )
     assert response.status_code == 200
+    from app.submissions.models import FormConfig
 
-    # submit a comment with tag "test"
-    comment_data = {
-        "commenter": {
-            "first_name": "Test",
-            "email": "test@example.com",
-            "place": "Portland",
-            "state": "OR",
+    session.add(
+        FormConfig(
+            portal_id="test-portal",
+            name="Test portal",
+            fields=["title", "comment"],
+            required_fields=[],
+        )
+    )
+    session.commit()
+    response = client.post(
+        "/api/submissions",
+        json={
+            "portal_id": "test-portal",
+            "fields": {"title": "Test Comment", "comment": "Some content."},
+            "map_ref": document_id_total_vap,
+            "turnstile_token": "test_token",
         },
-        "comment": {
-            "title": "Test Comment",
-            "comment": "This is a test comment with some content.",
-            "document_id": document_id_total_vap,
-        },
-        "tags": [{"tag": "test"}],
-        "turnstile_token": "test_token",
-    }
-    response = client.post("/api/comments/submit", json=comment_data)
-    assert response.status_code == 201
-    handle_full_submission_approve(client, response.json())
-    response = client.get("/api/documents/list?tags=test")
-    assert response.status_code == 200
-    data = response.json()
-    assert len(data) > 0
-    assert "test" in data[0].get("map_metadata").get("tags")
-
-    # filter on IDs
-    # Use a real public_id from the data to ensure this works in all environments
-    response = client.get(f"/api/documents/list?ids={public_id}")
-    assert response.status_code == 200
-    data = response.json()
+    )
+    assert response.status_code == 201, response.json()
+    data = client.get("/api/documents/list?portal_id=test-portal").json()
     assert len(data) == 1
-    assert data[0].get("public_id") == public_id
+    assert "test" in data[0]["map_metadata"]["tags"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",  # no unfiltered listing
+        "ids=1&portal_id=p",  # one mode at a time
+        "&".join(f"ids={i}" for i in range(1, 52)),  # curated caps at 50
+        "portal_id=p&include_hidden=true",  # hidden maps never list by portal
+        "portal_id=p&draft_status=scratch",  # scratch maps are never listed
+    ],
+)
+def test_document_list_rejects_unbounded_queries(client, query):
+    assert client.get(f"/api/documents/list?{query}").status_code == 422
+
+
+def test_document_list_metadata_tags_are_not_a_gallery_mechanism(
+    client, document_id_total_vap
+):
+    # Design decision: a map enters a portal gallery only through a
+    # submission. Metadata tags are display-only annotations, and a slug that
+    # matches one must not list the map.
+    response = client.put(
+        f"/api/document/{document_id_total_vap}/metadata",
+        json={"tags": ["workshop"], "draft_status": "in_progress"},
+    )
+    assert response.status_code == 200
+    response = client.get("/api/documents/list?portal_id=workshop")
+    assert response.status_code == 200
+    assert response.json() == []
+
+    # The partial metadata update must not wipe sibling keys (dev's merge
+    # semantics, which the draft-status flows depend on).
+    response = client.put(
+        f"/api/document/{document_id_total_vap}/metadata",
+        json={"draft_status": "ready_to_share"},
+    )
+    assert response.status_code == 200
+    listed = client.get(
+        f"/api/documents/list?ids={_public_id_of(client, document_id_total_vap)}"
+    ).json()
+    assert listed[0]["map_metadata"]["tags"] == ["workshop"]
+    assert listed[0]["map_metadata"]["draft_status"] == "ready_to_share"
+
+
+def _public_id_of(client, document_id):
+    return client.get(f"/api/document/{document_id}").json()["public_id"]
 
 
 def test_get_district_unions(client, document_id_total_vap):
@@ -1487,7 +1786,103 @@ def test_get_district_unions(client, document_id_total_vap):
     assert len(features) == 2
 
 
-def test_district_unions_dirty_zone_eviction(client, document_id_total_vap):
+@pytest.fixture
+def stats_lock_winner(client, engine, document_id_total_vap, monkeypatch):
+    """A cold document plus a stand-in winner holding its rebuild lock."""
+    monkeypatch.setattr("app.utils.STATS_LOCK_POLL_SECONDS", 0.05)
+    response = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id_total_vap,
+            "assignments": [["202090441022004", 1]],
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+        },
+    )
+    assert response.status_code == 200
+    public_id = client.get(f"/api/document/{document_id_total_vap}").json()["public_id"]
+    winner = engine.connect()
+    winner.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": public_id})
+    yield winner
+    winner.close()
+
+
+def test_district_unions_lock_loser_waits_for_winner(
+    client, session, document_id_total_vap, stats_lock_winner
+):
+    """A rebuild-lock loser waits for the winner instead of 504ing at 15s."""
+    threading.Timer(0.5, stats_lock_winner.close).start()
+    # A blocking pg_advisory_xact_lock would 504 on this.
+    session.execute(text("SET LOCAL lock_timeout = '100ms'"))
+
+    start = time.monotonic()
+    response = client.get(f"/api/document/{document_id_total_vap}/stats")
+    assert response.status_code == 200
+    assert time.monotonic() - start >= 0.5, "loser didn't wait for the winner"
+    assert len(response.json()["features"]) == 2  # zone 1 + unassigned
+
+
+def test_district_unions_lock_loser_gives_up_at_deadline(
+    client, document_id_total_vap, stats_lock_winner, monkeypatch
+):
+    """Past the deadline the loser 504s rather than start a duplicate union."""
+    monkeypatch.setattr("app.utils.STATS_LOCK_WAIT_SECONDS", 0.2)
+    response = client.get(f"/api/document/{document_id_total_vap}/stats")
+    assert response.status_code == 504
+
+
+def test_reading_cached_district_unions_marks_them_read_once_a_day(
+    client, session, document_id_total_vap
+):
+    """A cache-hit read bumps the rows' updated_at when it is over a day old,
+    which keeps the plan out of the nightly eviction, and never touches the
+    document's updated_at (the save-conflict timestamp)."""
+    response = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id_total_vap,
+            "assignments": [["202090441022004", 1]],
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+        },
+    )
+    assert response.status_code == 200
+    url = f"/api/document/{document_id_total_vap}/stats"
+    assert client.get(url).status_code == 200
+
+    def stamps():
+        session.expire_all()
+        return session.execute(
+            text(
+                "SELECT (SELECT max(now() - updated_at) FROM document.district_unions "
+                "WHERE document_id = :d), "
+                "(SELECT updated_at FROM document.document WHERE document_id = :d)"
+            ),
+            {"d": document_id_total_vap},
+        ).one()
+
+    def age_rows(interval):
+        session.execute(
+            text(
+                "UPDATE document.district_unions SET updated_at = now() - "
+                f"interval '{interval}' WHERE document_id = :d"
+            ),
+            {"d": document_id_total_vap},
+        )
+        session.commit()
+
+    _, doc_updated_at = stamps()
+
+    age_rows("2 hours")  # read today already: left alone
+    assert client.get(url).status_code == 200
+    assert stamps()[0] >= timedelta(hours=2)
+
+    age_rows("2 days")
+    assert client.get(url).status_code == 200
+    age, doc_updated_at_after = stamps()
+    assert age < timedelta(hours=1)
+    assert doc_updated_at_after == doc_updated_at
+
+
+def test_district_unions_dirty_zone_eviction(client, session, document_id_total_vap):
     """Touching one zone leaves another zone's cached row in place.
 
     Validates the optimistic-eviction path in PUT /api/assignments: only the
@@ -1518,6 +1913,22 @@ def test_district_unions_dirty_zone_eviction(client, document_id_total_vap):
     }
     assert set(initial.keys()) == {1, 2}
 
+    # Cached rows by zone -> row id. NOW() is frozen for the test, so
+    # updated_at can't tell a surviving row from a rebuilt one; the id can.
+    def cached_rows():
+        return dict(
+            session.execute(
+                text(
+                    "SELECT zone, id FROM document.district_unions "
+                    "WHERE document_id = :doc"
+                ),
+                {"doc": document_id_total_vap},
+            ).all()
+        )
+
+    rows_before = cached_rows()
+    assert set(rows_before) == {1, 2, None}
+
     # Re-write the SAME mapping. No zone is dirty → no rows should be
     # rebuilt → both cached updated_at timestamps must survive.
     response = client.put(
@@ -1535,6 +1946,7 @@ def test_district_unions_dirty_zone_eviction(client, document_id_total_vap):
         },
     )
     assert response.status_code == 200
+    assert cached_rows() == rows_before, "no-op write must not evict any row"
     response = client.get(f"/api/document/{document_id_total_vap}/stats")
     same = {
         f["properties"]["zone"]: f["properties"]["updated_at"]
@@ -1558,6 +1970,9 @@ def test_district_unions_dirty_zone_eviction(client, document_id_total_vap):
         },
     )
     assert response.status_code == 200
+    # Zones 1 and 3 changed, and the unassigned row depends on every zone:
+    # only zone 2's row is left, and it is the same row.
+    assert cached_rows() == {2: rows_before[2]}
     response = client.get(f"/api/document/{document_id_total_vap}/stats")
     after = {
         f["properties"]["zone"]: f["properties"]["updated_at"]
@@ -1901,6 +2316,182 @@ def test_put_assignments_with_metadata_num_districts_and_color_scheme(
     assert doc.get("color_scheme") == colors
 
 
+def test_put_assignments_with_zone_aliases(
+    client, document_id_all_stats, ks_demo_view_census_blocks_summary_stats_all_stats
+):
+    """District labels and panel order go into map_metadata without clobbering
+    other fields."""
+    r = client.put(
+        f"/api/document/{document_id_all_stats}/metadata", json={"name": "My plan"}
+    )
+    assert r.status_code == 200
+    base = {
+        "document_id": document_id_all_stats,
+        "assignments": [["202090441022004", 1]],
+        "last_updated_at": datetime.now().astimezone().isoformat(),
+    }
+    r = client.put(
+        "/api/assignments",
+        json={
+            **base,
+            "metadata": {
+                "zone_aliases": {"1": " North <b>Shore</b> ", "2": "  "},
+                "zone_order": [2, 1],
+            },
+        },
+    )
+    assert r.status_code == 200
+    meta = client.get(f"/api/document/{document_id_all_stats}").json()["map_metadata"]
+    assert meta["zone_aliases"] == {"1": "North Shore"}
+    assert meta["zone_order"] == [2, 1]
+    assert meta["name"] == "My plan"
+
+    # A save with zone_aliases null (what the client sends for "none loaded"), or
+    # without them, leaves them alone; so does the metadata endpoint.
+    r = client.put(
+        "/api/assignments",
+        json={
+            **base,
+            "metadata": {
+                "color_scheme": None,
+                "zone_aliases": None,
+                "zone_order": None,
+            },
+        },
+    )
+    assert r.status_code == 200
+    r = client.put("/api/assignments", json=base)
+    assert r.status_code == 200
+    r = client.put(
+        f"/api/document/{document_id_all_stats}/metadata",
+        json={"name": "Renamed", "zone_aliases": {"1": "Stale"}, "zone_order": [1, 2]},
+    )
+    assert r.status_code == 200
+    meta = client.get(f"/api/document/{document_id_all_stats}").json()["map_metadata"]
+    assert meta["zone_aliases"] == {"1": "North Shore"}
+    assert meta["zone_order"] == [2, 1]
+    assert meta["name"] == "Renamed"
+
+    r = client.put(
+        "/api/assignments",
+        json={**base, "metadata": {"zone_aliases": {}, "zone_order": []}},
+    )
+    assert r.status_code == 200
+    meta = client.get(f"/api/document/{document_id_all_stats}").json()["map_metadata"]
+    assert meta["zone_aliases"] == {}
+    assert meta["zone_order"] == []
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # Keys: district numbers only, in canonical form, never int() on a huge one.
+        {"zone_aliases": {"x": "A"}},
+        {"zone_aliases": {"0": "A"}},
+        {"zone_aliases": {"03": "A"}},
+        {"zone_aliases": {"1234567": "A"}},
+        {"zone_aliases": {"9" * 5000: "A"}},
+        {"zone_aliases": {"²": "A"}},
+        {"zone_aliases": {str(n): f"D{n}" for n in range(1, 540)}},
+        # Keys within the plan's 4 districts.
+        {"zone_aliases": {"5": "Five"}},
+        # Unique labels, after sanitizing and case-insensitively, defaults included.
+        {"zone_aliases": {"1": "North", "2": " NORTH "}},
+        {"zone_aliases": {"1": "3"}},
+        # Order: distinct district numbers within the plan.
+        {"zone_order": [2, 2, 1]},
+        {"zone_order": [0, 1]},
+        {"zone_order": [1, 5]},
+        {"zone_order": ["x"]},
+        # The count this request sets is the one that counts.
+        {"num_districts": 2, "zone_order": [3, 1, 2]},
+    ],
+)
+def test_put_assignments_rejects_bad_zone_labels(
+    client,
+    document_id_all_stats,
+    ks_demo_view_census_blocks_summary_stats_all_stats,
+    metadata,
+):
+    """Bad district labels or panel order are a 422 with a JSON detail, and
+    nothing is written."""
+    r = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id_all_stats,
+            "assignments": [["202090441022004", 1]],
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+            "metadata": metadata,
+        },
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]
+    meta = client.get(f"/api/document/{document_id_all_stats}").json()["map_metadata"]
+    assert not (meta or {}).get("zone_aliases")
+    assert not (meta or {}).get("zone_order")
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"zone_order": [1, -1]},
+        {"zone_order": list(range(1, 540))},
+        {"zone_order": [1, 5]},
+        {"zone_aliases": {"1": "North", "2": "north"}},
+        {"zone_aliases": {"1": "3"}},
+        {"zone_aliases": {"5": "Five"}},
+    ],
+)
+def test_create_document_rejects_bad_zone_labels(
+    client, ks_demo_view_census_blocks_summary_stats_all_stats, metadata
+):
+    """A copy sends the source's labels and order; they get a save's checks."""
+    r = client.post(
+        "/api/create_document",
+        json={"districtr_map_slug": GERRY_DB_ALL_FIXTURE_NAME, "metadata": metadata},
+    )
+    assert r.status_code == 422, r.text
+
+
+def test_create_document_keeps_good_zone_labels(
+    client, ks_demo_view_census_blocks_summary_stats_all_stats
+):
+    r = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_ALL_FIXTURE_NAME,
+            "metadata": {"zone_aliases": {"1": "North"}, "zone_order": [2, 1]},
+        },
+    )
+    assert r.status_code == 201, r.text
+    doc = client.get(f"/api/document/{r.json()['document_id']}").json()
+    assert doc["map_metadata"]["zone_aliases"] == {"1": "North"}
+    assert doc["map_metadata"]["zone_order"] == [2, 1]
+
+
+def test_put_assignments_zone_labels_follow_the_new_district_count(
+    client, document_id_all_stats, ks_demo_view_census_blocks_summary_stats_all_stats
+):
+    """A request that raises the count may label and order the new districts."""
+    r = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id_all_stats,
+            "assignments": [["202090441022004", 1]],
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+            "metadata": {
+                "num_districts": 5,
+                "zone_aliases": {"5": "Five", "1": "5x"},
+                "zone_order": [5, 1, 2, 3, 4],
+            },
+        },
+    )
+    assert r.status_code == 200, r.text
+    meta = client.get(f"/api/document/{document_id_all_stats}").json()["map_metadata"]
+    assert meta["zone_aliases"] == {"5": "Five", "1": "5x"}
+    assert meta["zone_order"] == [5, 1, 2, 3, 4]
+
+
 def test_put_assignments_metadata_num_districts_validation(
     client, document_id_all_stats, ks_demo_view_census_blocks_summary_stats_all_stats
 ):
@@ -1923,6 +2514,13 @@ def test_put_assignments_metadata_num_districts_validation(
     )
     assert r2.status_code == 400
     assert "538" in r2.json().get("detail", "")
+
+    # Refused before the label check, which loops over every district.
+    r3 = client.put(
+        "/api/assignments",
+        json={**base, "metadata": {"num_districts": 10**12, "zone_aliases": {}}},
+    )
+    assert r3.status_code == 400
 
     for n in (2, 538):
         r = client.put(
@@ -2061,6 +2659,35 @@ def test_copy_document_duplicates_assignments(
     orig_map = {(a["geo_id"], a["zone"]) for a in orig}
     copied_map = {(a["geo_id"], a["zone"]) for a in copied}
     assert orig_map == copied_map
+
+
+def test_saves_and_copies_do_not_publish_stats(
+    client, document_id_all_stats, monkeypatch
+):
+    """Stats publish overnight or on a public read (ADR 0067), not on save or copy."""
+    published = []
+    monkeypatch.setattr(
+        "app.main.publish_district_stats_to_s3",
+        lambda *args, **kwargs: published.append(kwargs),
+    )
+    r = client.put(
+        "/api/assignments",
+        json={
+            "document_id": document_id_all_stats,
+            "assignments": [["202090441022004", 1], ["200979691001108", 2]],
+            "last_updated_at": datetime.now().astimezone().isoformat(),
+        },
+    )
+    assert r.status_code == 200
+    r = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_ALL_FIXTURE_NAME,
+            "copy_from_doc": document_id_all_stats,
+        },
+    )
+    assert r.status_code == 201
+    assert published == []
 
 
 def test_create_document_with_metadata_no_copy(

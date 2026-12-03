@@ -8,6 +8,9 @@ import {useMapStore} from '@store/mapStore';
 import {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
 import {useDistrictHover} from '@/app/hooks/useDistrictHover';
 import {useZoomToDistrict} from '@/app/hooks/useZoomToDistrict';
+import {HoverTrigger, hoverHandlers} from './HoverTrigger';
+import {districtHeading} from '@/app/utils/zoneLabels';
+import {drawnDistrictCount, isPlanComplete} from './planCompleteness';
 
 type DeviationView = 'top_to_bottom' | 'max_absolute' | 'both';
 
@@ -22,18 +25,9 @@ interface BasicsSectionProps {
   evaluation: DocumentEvaluation;
 }
 
-const HOVER_BTN_STYLE: React.CSSProperties = {
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  font: 'inherit',
-  fontWeight: 'bold',
-  cursor: 'default',
-  textDecoration: 'underline dotted',
-};
-
 export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
   const mapDocument = useMapStore(state => state.mapDocument);
+  const zoneAliases = mapDocument?.map_metadata?.zone_aliases;
   const {onDistrictEnter, onDistrictLeave} = useDistrictHover();
   const zoomToDistrict = useZoomToDistrict();
 
@@ -52,11 +46,14 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
     : null;
 
   const {assigned_units, unassigned_population, population_deviation, contiguous} = evaluation;
-  const splitCount = assigned_units?.split_count ?? 0;
-  const isComplete =
-    assigned_units != null &&
-    assigned_units.assigned_count + splitCount === assigned_units.total_count &&
-    assigned_units.partially_assigned_count === 0;
+  const isComplete = isPlanComplete(evaluation, mapDocument?.num_districts) === true;
+  // The plan's districts that hold no unit; null when either count is unknown.
+  const planDistricts = mapDocument?.num_districts ?? null;
+  const drawnDistricts = drawnDistrictCount(evaluation);
+  const undrawnDistricts =
+    planDistricts !== null && drawnDistricts !== null
+      ? Math.max(0, planDistricts - drawnDistricts)
+      : null;
   const isContiguous = contiguous ? Object.values(contiguous).every(Boolean) : null;
   const nonContiguousDistricts = contiguous
     ? Object.entries(contiguous)
@@ -123,6 +120,12 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
                     </>
                   );
                 })()}
+              {undrawnDistricts !== null && (
+                <>
+                  <strong>{undrawnDistricts}</strong> of the <strong>{planDistricts}</strong>{' '}
+                  districts {undrawnDistricts === 1 ? 'is' : 'are'} not drawn.{' '}
+                </>
+              )}
               This plan is <strong>{isComplete ? 'complete' : 'incomplete'}</strong>.
             </Text>
           )}
@@ -147,10 +150,7 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
                     key={d}
                     zone={Number(d)}
                     onClick={() => zoomToDistrict(Number(d))}
-                    onMouseEnter={() => onDistrictEnter(d)}
-                    onMouseLeave={onDistrictLeave}
-                    onFocus={() => onDistrictEnter(d)}
-                    onBlur={onDistrictLeave}
+                    {...hoverHandlers(() => onDistrictEnter([d]), onDistrictLeave)}
                   />
                 ))}
               </Flex>
@@ -190,27 +190,21 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
               </Flex>
               <Text size="2" as="p">
                 Your plan&apos;s most populous district is{' '}
-                <button
-                  type="button"
-                  style={HOVER_BTN_STYLE}
-                  onMouseEnter={() => onDistrictEnter(population_deviation.most_populous_district)}
-                  onMouseLeave={onDistrictLeave}
-                  onFocus={() => onDistrictEnter(population_deviation.most_populous_district)}
-                  onBlur={onDistrictLeave}
+                <HoverTrigger
+                  bold
+                  onEnter={() => onDistrictEnter([population_deviation.most_populous_district])}
+                  onLeave={onDistrictLeave}
                 >
-                  District {population_deviation.most_populous_district}
-                </button>{' '}
+                  {districtHeading(population_deviation.most_populous_district, zoneAliases)}
+                </HoverTrigger>{' '}
                 and least populous district is{' '}
-                <button
-                  type="button"
-                  style={HOVER_BTN_STYLE}
-                  onMouseEnter={() => onDistrictEnter(population_deviation.least_populous_district)}
-                  onMouseLeave={onDistrictLeave}
-                  onFocus={() => onDistrictEnter(population_deviation.least_populous_district)}
-                  onBlur={onDistrictLeave}
+                <HoverTrigger
+                  bold
+                  onEnter={() => onDistrictEnter([population_deviation.least_populous_district])}
+                  onLeave={onDistrictLeave}
                 >
-                  District {population_deviation.least_populous_district}
-                </button>
+                  {districtHeading(population_deviation.least_populous_district, zoneAliases)}
+                </HoverTrigger>
                 {deviationView !== 'max_absolute' && (
                   <>
                     , for a top-to-bottom deviation of{' '}

@@ -17,6 +17,7 @@ import {OverlayLayers} from './PolygonLayers/OverlayLayers';
 import {MapLayerAnchors} from './MapLayerAnchors';
 import {MapContainer} from './MapContainer';
 import {BlockModePill} from './BlockModePill';
+import {DistrictHighlightLabel} from './DistrictHighlightLabel';
 import {PaintConstraintPill} from './PaintConstraintPill';
 import {useMapRenderer} from '@/app/hooks/useMapRenderer';
 import {PointSource} from './GeoSources/PointSource';
@@ -78,7 +79,7 @@ export const MainMap: React.FC = () => {
       {isMapLoaded && <MapLayerAnchors />}
       {areAnchorLayersReady && (
         <>
-          <CountyLayers layerBeforeId={MAP_LAYER_ANCHOR_IDS.reference} />
+          <CountyLayers layerBeforeId={MAP_LAYER_ANCHOR_IDS.countyBoundaries} />
           <BlockSource>
             {!!mapDocument?.parent_layer && (
               <BlockLayers
@@ -108,6 +109,7 @@ export const MainMap: React.FC = () => {
           <NavigationControl showCompass={false} showZoom={true} position="bottom-right" />
           <BlockModePill />
           <PaintConstraintPill />
+          <DistrictHighlightLabel />
         </>
       )}
     </MapContainer>

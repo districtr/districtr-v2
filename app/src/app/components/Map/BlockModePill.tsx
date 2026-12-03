@@ -63,7 +63,13 @@ export const BlockModePill = () => {
         onEscape={exitBlockView}
         action={{label: 'Exit block view (Esc)', onClick: exitBlockView}}
       >
-        Painting blocks
+        {activeTool === ACTIVE_TOOLS.SHATTER ? (
+          <>
+            <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
+          </>
+        ) : (
+          'Painting blocks'
+        )}
       </MapPill>
     );
   }

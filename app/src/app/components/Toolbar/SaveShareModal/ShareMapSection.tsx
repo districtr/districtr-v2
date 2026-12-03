@@ -10,12 +10,16 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const password = useSaveShareStore(state => state.password);
   const setPassword = useSaveShareStore(state => state.setPassword);
+  const passwordError = useSaveShareStore(state => state.passwordError);
   const sharingMode = useSaveShareStore(state => state.sharingMode);
   const setSharingMode = useSaveShareStore(state => state.setSharingMode);
   const updatePassword = useSaveShareStore(state => state.updatePassword);
   const mapDocument = useMapStore(state => state.mapDocument);
   const userMap = useIdbDocument(mapDocument?.document_id);
   const handleSetPassword = (password: string) => updatePassword(mapDocument, password);
+  // Both, not IndexedDB alone: a refused (409) password is cleared from the
+  // store before this component's IndexedDB copy refreshes.
+  const passwordSaved = !!userMap?.password && !!password;
 
   if (!mapDocument || !isEditing) {
     return null;
@@ -34,7 +38,10 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
               <EyeOpenIcon />
               <Flex direction="column">
                 <Text weight="bold">Frozen</Text>
-                <Text>Share a read-only copy of the plan. Viewers can make a copy.</Text>
+                <Text>
+                  Share a frozen version of the plan with a simple url. Viewers must make a copy in
+                  order to edit it.
+                </Text>
               </Flex>
             </Flex>
           </Select.Item>
@@ -43,7 +50,10 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
               <Pencil1Icon />
               <Flex direction="column">
                 <Text weight="bold">Editable</Text>
-                <Text>Anyone with the password can take turns updating the plan.</Text>
+                <Text>
+                  Share an editable version of the plan with a private id in the url. Anyone with
+                  the link and the password can edit the map.
+                </Text>
               </Flex>
             </Flex>
           </Select.Item>
@@ -51,16 +61,23 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
       </Select.Root>
       {sharingMode === ACCESS_STATES.EDIT && (
         <Flex direction="column" gap="2">
-          <Text>Password</Text>
+          <Text>Password (optional)</Text>
           <Flex direction="row" gap="2">
             <TextField.Root
               value={password}
               onChange={e => setPassword(e.target.value)}
-              disabled={!!userMap?.password}
+              disabled={passwordSaved}
               className="flex-1"
-              placeholder={password || 'Enter a password for your map'}
+              // No local copy (another device, cleared storage): say a password
+              // exists rather than invite a different one that will 409.
+              placeholder={
+                password ||
+                (mapDocument.password_required
+                  ? 'A password is already set. Enter it to share with it'
+                  : 'Enter a password for your map')
+              }
             />
-            {userMap?.password ? (
+            {passwordSaved ? (
               <Button variant="soft" onClick={() => setShowPassword(p => !p)}>
                 {showPassword ? <EyeClosedIcon /> : <EyeOpenIcon />}
               </Button>
@@ -70,6 +87,11 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
               </Button>
             ) : null}
           </Flex>
+          {passwordError && (
+            <Text size="2" color="red" role="alert">
+              {passwordError}
+            </Text>
+          )}
         </Flex>
       )}
     </Flex>

@@ -1,6 +1,5 @@
 'use client';
 import React, {Suspense, useEffect} from 'react';
-import {MapContextMenu} from '@components/ContextMenu';
 import {MainMap} from '@components/Map/MainMap';
 import {PublicMap} from '@components/Map/PublicMap';
 import {DemographicMap} from '@components/Map/DemographicMap';
@@ -20,6 +19,7 @@ import {initSubs} from '@store/subscriptions';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useDocumentWithSync} from '@/app/hooks/useDocumentWithSync';
 import {SaveConflictModal} from '../SaveConflictModal';
+import {RepairAssignmentsModal} from '../RepairAssignmentsModal';
 import {ZoneDescriptionModal} from '@components/Map/Tooltip/ZoneDescriptionModal';
 import {migrateUserMapsFromLocalStorage} from '@/app/utils/idb/migrateUserMaps';
 import {isUUID} from '@/app/utils/metadata/isUUID';
@@ -146,7 +146,7 @@ function ChildMapPage({isEditing, isEval, mapId}: MapPageProps) {
           {isPublicPage ? <PublicMap /> : <MainMap />}
           {showDemographicMap && (isPublicPage ? <PublicDemographicMap /> : <DemographicMap />)}
           {/* Draft-status helper, top-right of the map. Hidden below lg (the
-              mobile "View map guide" modal serves it); the card sizes itself
+              mobile "View hints" modal serves it); the card sizes itself
               so the right anchor keeps the collapsed header in the corner. */}
           <div className="absolute top-3 right-3 z-10 hidden lg:flex justify-end max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-[10px]">
             <DraftStatusHelper />
@@ -155,10 +155,10 @@ function ChildMapPage({isEditing, isEval, mapId}: MapPageProps) {
         <MobileToolbar />
         <MapTooltip />
       </div>
-      <MapContextMenu />
       <AppNotification />
       {conflictModal}
       <SaveConflictModal />
+      <RepairAssignmentsModal />
       <ZoneDescriptionModal />
     </div>
   );

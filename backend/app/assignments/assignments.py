@@ -1,20 +1,21 @@
 from dataclasses import dataclass, field
-from uuid import uuid4
+import json
 from fastapi import Depends
 from sqlalchemy.sql.functions import count
 from app.core.db import get_session
-from sqlalchemy import cast, literal, text, Column, String, Integer, MetaData, Table
+from sqlalchemy import cast, literal, text
 from sqlmodel import Session, select
 from sqlalchemy.dialects.postgresql import insert, UUID as PG_UUID
 import logging
-from networkx import Graph
+from app.evaluation.dual_graph import DualLevelGraph
 from app.models import (
+    MAX_NUM_DISTRICTS,
     Assignments,
     CommunityAssignments,
     DistrictrMap,
 )
 from app.core.config import settings
-from app.evaluation.graph import get_graph
+from app.evaluation.graph_loader import get_graph
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -26,7 +27,7 @@ class DuplicateGeoIdError(ValueError):
 
 
 # Same global bound as the metadata endpoint's num_districts validation.
-MAX_DISTRICTS = 538
+MAX_DISTRICTS = MAX_NUM_DISTRICTS
 
 # A numeric zone label is treated as accidental (and remapped) when it exceeds
 # OUTLIER_FACTOR times the plan's reference label — see _detect_outlier_labels.
@@ -151,19 +152,14 @@ def duplicate_document_assignments(
         int | None: The number of assignments inserted into the receiving document, or
         None if the operation failed.
     """
-    prev_assignments = select(Assignments).where(
-        Assignments.document_id == from_document_id
+    session.connection().execute(
+        text(
+            "INSERT INTO document.document_assignments (document_id, assignments) "
+            "SELECT CAST(:to_id AS uuid), assignments "
+            "FROM document.document_assignments WHERE document_id = CAST(:from_id AS uuid)"
+        ),
+        {"to_id": str(to_document_id), "from_id": str(from_document_id)},
     )
-    prev_assignments = select(
-        Assignments.geo_id,
-        Assignments.zone,
-        cast(literal(to_document_id), PG_UUID).label("document_id"),
-    ).where(Assignments.document_id == from_document_id)
-
-    create_copy_stmt = insert(Assignments).from_select(
-        ["geo_id", "zone", "document_id"], prev_assignments
-    )
-    session.connection().execute(create_copy_stmt)
 
     inserted_assignments = session.exec(
         select(count()).where(Assignments.document_id == to_document_id)
@@ -214,7 +210,9 @@ def duplicate_document_community_assignments(
     return inserted_assignments
 
 
-def _heal_or_fill(zone_by_geo: dict[str, int], G: Graph) -> dict[str, int | None]:
+def _heal_or_fill(
+    zone_by_geo: dict[str, int], G: DualLevelGraph
+) -> dict[str, int | None]:
     """Heal uniform child assignments into their parent or fill unassigned siblings.
 
     Two operations run in a single pass over uploaded children:
@@ -227,22 +225,21 @@ def _heal_or_fill(zone_by_geo: dict[str, int], G: Graph) -> dict[str, int | None
     Returns a dict mapping geo_id → zone (int) or None.
     """
     children_assignments_by_parent: dict[str, dict[str, int]] = {}
-    for geo_id, zone in zone_by_geo.items():
-        node_data = G.nodes.get(geo_id)
-        # Only import geoid in our map
-        if node_data is None:
+    geo_ids = list(zone_by_geo)
+    parents = G.parents_of(geo_ids)
+    for geo_id, parent in zip(geo_ids, parents):
+        # Unknown ids and ids without a parent both map to None.
+        if parent is None:
             continue
-        # Only process child nodes
-        if "parent" not in node_data:
-            continue
-        parent = node_data["parent"]
-        children_assignments_by_parent.setdefault(parent, {})[geo_id] = zone
+        children_assignments_by_parent.setdefault(parent, {})[geo_id] = zone_by_geo[
+            geo_id
+        ]
 
     to_remove: set[str] = set()
     healed: dict[str, int] = {}
     filled: dict[str, None] = {}
     for parent, children_assignments in children_assignments_by_parent.items():
-        all_children: set[str] = G.nodes[parent]["children"]
+        all_children: frozenset[str] = G.children_of(parent)
         if children_assignments.keys() == all_children:
             zones = set(children_assignments.values())
             if len(zones) == 1:
@@ -352,25 +349,12 @@ def batch_insert_assignments(
     else:
         zone_by_geo = zone_by_geo_int
 
-    load_id, _ = str(uuid4()).split("-", maxsplit=1)
-    temp_table = f"temp_assignments_{load_id}"
-
     session.connection().execute(
-        text(f"CREATE TEMP TABLE {temp_table} (geo_id TEXT, zone INT) ON COMMIT DROP")
-    )
-    cursor = session.connection().connection.cursor()
-    with cursor.copy(f"COPY {temp_table} (geo_id, zone) FROM STDIN") as copy:
-        for geo_id, zone in zone_by_geo.items():
-            copy.write_row([geo_id, zone])
-
-    temp = Table(
-        temp_table, MetaData(), Column("geo_id", String), Column("zone", Integer)
-    )
-    session.connection().execute(
-        insert(Assignments).from_select(
-            ["geo_id", "zone", "document_id"],
-            select(temp.c.geo_id, temp.c.zone, cast(literal(document_id), PG_UUID)),
-        )
+        text(
+            "INSERT INTO document.document_assignments (document_id, assignments) "
+            "VALUES (CAST(:document_id AS uuid), CAST(:assignments AS jsonb))"
+        ),
+        {"document_id": str(document_id), "assignments": json.dumps(zone_by_geo)},
     )
     inserted = len(zone_by_geo)
     logger.info(f"Inserted {inserted} assignments to document `{document_id}`")
@@ -381,3 +365,146 @@ def batch_insert_assignments(
         zone_label_remapping=zone_label_remapping,
         max_assigned_zone=max(valid_zone_ids, default=None),
     )
+
+
+def parse_assignment_pairs(pairs: list[list]) -> dict[str, int | None]:
+    """[[geo_id, zone], ...] from a request -> {geo_id: zone}. A missing or null
+    zone is unassigned. Raises ValueError on a bad pair, DuplicateGeoIdError on a
+    repeated geo_id."""
+    out: dict[str, int | None] = {}
+    for pair in pairs:
+        geo_id = pair[0] if pair else None
+        zone = pair[1] if len(pair) > 1 else None
+        if not isinstance(geo_id, str) or not geo_id:
+            raise ValueError(f"Invalid geo_id {geo_id!r}")
+        if geo_id in out:
+            raise DuplicateGeoIdError(geo_id)
+        if zone is not None:
+            try:
+                zone = int(zone)
+            except ValueError:
+                zone = None
+            # The view casts zones to integer: one outside its range would save
+            # and then fail every read of the plan.
+            if zone is None or not _INT4_MIN <= zone <= _INT4_MAX:
+                raise ValueError(f"Invalid zone {pair[1]!r} for geo_id {geo_id!r}")
+        out[geo_id] = zone
+    return out
+
+
+_INT4_MIN, _INT4_MAX = -(2**31), 2**31 - 1
+_MISSING = object()
+
+
+def _dirty_zones(changed, old: dict, new: dict) -> set[int]:
+    """Zones whose membership changes when `changed` geo_ids go from old to new."""
+    zones = {old.get(g, _MISSING) for g in changed} | {
+        new.get(g, _MISSING) for g in changed
+    }
+    return {z for z in zones if isinstance(z, int)}
+
+
+def diff_district_assignments(
+    session: Session, document_id: str, plan: dict[str, int | None]
+) -> tuple[list[str], set[int]]:
+    """How `plan` differs from the document's stored plan.
+
+    Returns (geo_ids whose assignment differs, dirty zones) — the zones whose
+    district_unions rows go stale once `plan` is written.
+    """
+    old = (
+        session.connection()
+        .execute(
+            text(
+                "SELECT assignments FROM document.document_assignments "
+                "WHERE document_id = CAST(:doc AS uuid)"
+            ),
+            {"doc": str(document_id)},
+        )
+        .scalar()
+    ) or {}
+    changed = {
+        g
+        for g in old.keys() | plan.keys()
+        if old.get(g, _MISSING) != plan.get(g, _MISSING)
+    }
+    return sorted(changed), _dirty_zones(changed, old, plan)
+
+
+def write_district_assignments(
+    session: Session, document_id: str, plan: dict[str, int | None]
+) -> None:
+    """Replace a document's stored plan with `plan`."""
+    session.connection().execute(
+        text(
+            "INSERT INTO document.document_assignments (document_id, assignments) "
+            "VALUES (CAST(:doc AS uuid), CAST(:blob AS jsonb)) "
+            "ON CONFLICT (document_id) DO UPDATE SET assignments = EXCLUDED.assignments"
+        ),
+        {"doc": str(document_id), "blob": json.dumps(plan)},
+    )
+
+
+def assignments_count_and_hash(session: Session, document_id: str) -> tuple[int, str]:
+    """Number of stored geo_ids and the plan's SHA-256, for the client to check
+    its save against. Must match hashAssignments in the frontend: entries sorted
+    by geo_id (byte order), each "geo_id:zone" with an empty zone when
+    unassigned, joined by newlines, UTF-8."""
+    row = (
+        session.connection()
+        .execute(
+            text(
+                r"""SELECT count(e.key), encode(sha256(convert_to(coalesce(string_agg(
+                    e.key || ':' || coalesce(e.value #>> '{}', ''), E'\n'
+                    ORDER BY e.key COLLATE "C"), ''), 'UTF8')), 'hex')
+                FROM document.document_assignments a, jsonb_each(a.assignments) e
+                WHERE a.document_id = CAST(:doc AS uuid)"""
+            ),
+            {"doc": str(document_id)},
+        )
+        .one()
+    )
+    return row[0], row[1]
+
+
+MAX_REPORTED_PROBLEMS = 5
+
+
+def find_shatter_problems(
+    G: DualLevelGraph,
+    touched: list[str],
+    plan: dict[str, int | None],
+) -> list[str]:
+    """What a save leaves wrong in the parents it touches, one sentence each.
+
+    The shattered-parent contract: a shattered parent has no entry of its own,
+    and every one of its children has one (zone null when unpainted). Only
+    parents of `touched` geo_ids (and touched geo_ids that are parents) are
+    checked, so a plan already broken elsewhere can still save. Also reports
+    touched geo_ids that the map's graph doesn't have.
+    """
+    parents = {p for p in G.parents_of(touched) if p} | {
+        g for g in touched if G.num_children_of(g)
+    }
+    children_of = {parent: G.children_of(parent) for parent in parents}
+    present = plan.keys() & (
+        set(touched) | parents | {c for cs in children_of.values() for c in cs}
+    )
+
+    problems = []
+    unknown = sorted(g for g in touched if g in present and g not in G)
+    if unknown:
+        problems.append(
+            f"{len(unknown)} geo_id(s) aren't in this map (e.g. {', '.join(unknown[:3])})"
+        )
+    for parent in sorted(parents):
+        children = children_of[parent]
+        n_present = len(children & present)
+        if n_present and parent in present:
+            problems.append(f"{parent} is saved along with its blocks")
+        elif parent not in present and 0 < n_present < len(children):
+            problems.append(
+                f"{parent} is missing {len(children) - n_present} of its "
+                f"{len(children)} blocks"
+            )
+    return problems

@@ -63,9 +63,11 @@ Suite 1 — seed=42, 8 districts, no spatial structure
 """
 
 import math
+import pandas as pd
 from datetime import datetime, timezone
+import sqlalchemy
 import sqlmodel
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from hypothesis import given, settings, assume
@@ -73,12 +75,13 @@ from hypothesis import strategies as st
 
 from app.evaluation.context import (
     DocumentEvaluationContext,
+    ElectionPartyKey,
     GerrydbTableName,
     COUNTY_CONTEXT,
     CountyContext,
+    CountyTable,
 )
-from app.evaluation.types import Election, CompetitiveMetrics
-from app.evaluation.models import CountyDemographics
+from app.evaluation.types import Election
 from tests.conftest import PARENT_GRID_NAME, _GRID_BLOCK_ROWS, _GRID_ELEC_COLS
 from app.evaluation.partisans import (
     competitive_metrics,
@@ -374,14 +377,14 @@ _EXPECTED_PROPORTIONALITY = _elec(
     }
 )
 
-_EXPECTED_COMPETITIVENESS = CompetitiveMetrics(
-    n_dem_districts=0,
-    n_rep_districts=0,
-    n_swing_districts=8,
-    n_competitive_districts=6,
-    n_districts=8,
-    n_elections=7,
-)
+_EXPECTED_COMPETITIVENESS = {
+    "n_dem_districts": 0,
+    "n_rep_districts": 0,
+    "n_swing_districts": 8,
+    "n_competitive_districts": 6,
+    "n_districts": 8,
+    "n_elections": 7,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -430,9 +433,126 @@ def test_proportionality_matches_gerrychain(grid_context):
         assert result[col] == pytest.approx(expected), f"{col}"
 
 
+def _assert_competitiveness_matches(result, expected):
+    """Cross-checks the district-level lists against the same ground truth the
+    old fixed-band aggregate was validated against (see the module docstring's
+    regen script) — cardinalities and the ±3% contest count, since the raw
+    per-district identities aren't part of that recorded ground truth."""
+    n_districts = expected["n_districts"]
+    n_elections = expected["n_elections"]
+    assert result["n_districts"] == n_districts
+    assert result["n_elections"] == n_elections
+    assert (
+        len(result["dem_sweep_districts"])
+        + len(result["rep_sweep_districts"])
+        + len(result["swing_districts"])
+        == n_districts
+    )
+    assert len(result["swing_districts"]) == expected["n_swing_districts"]
+    assert len(result["dem_sweep_districts"]) == expected["n_dem_districts"]
+    assert len(result["rep_sweep_districts"]) == expected["n_rep_districts"]
+    assert len(result["contest_dem_vote_shares"]) == n_districts * n_elections
+    assert result["contest_dem_vote_shares"] == sorted(
+        result["contest_dem_vote_shares"]
+    )
+    n_competitive_at_47_53 = sum(
+        1 for s in result["contest_dem_vote_shares"] if 0.47 <= s <= 0.53
+    )
+    assert n_competitive_at_47_53 == expected["n_competitive_districts"]
+
+
 def test_competitiveness_matches_gerrychain(grid_context):
     result = competitive_metrics(grid_context)
-    assert result == _EXPECTED_COMPETITIVENESS
+    _assert_competitiveness_matches(result, _EXPECTED_COMPETITIVENESS)
+
+
+def test_competitive_metrics_reports_n_districts_with_no_elections():
+    """n_districts must reflect the real district count even when there's no
+    election data to compute sweep/swing over — the zero-elections branch
+    must not conflate "no districts" with "no elections"."""
+    district_stats = [
+        DistrictUnionsResponse(
+            zone=zone,
+            geometry=None,
+            demographic_data={"total_pop_20": 10000},
+            updated_at=_now,
+        )
+        for zone in range(1, 6)
+    ]
+    ctx = _StubEvaluationContext(district_stats)
+    result = competitive_metrics(ctx)
+    assert result["n_districts"] == 5
+    assert result["n_elections"] == 0
+    assert result["dem_sweep_districts"] == []
+    assert result["rep_sweep_districts"] == []
+    assert result["swing_districts"] == []
+    assert result["contest_dem_vote_shares"] == []
+
+
+def test_competitive_metrics_pins_sweep_and_swing_membership():
+    """The cardinality-only checks in _assert_competitiveness_matches can't
+    catch a party swap: labeling every dem-sweep district as rep-sweep (or
+    vice versa) still yields the same list lengths. This fixture's 4
+    districts are each a distinct case (dem sweep, rep sweep, and two
+    swings), so the exact membership of each list is pinned directly."""
+    district_stats = [
+        DistrictUnionsResponse(
+            zone=1,  # dem wins both elections -> dem sweep
+            geometry=None,
+            demographic_data={
+                "total_pop_20": 10000,
+                "pres_2020_dem": 600,
+                "pres_2020_rep": 400,
+                "sen_2020_dem": 550,
+                "sen_2020_rep": 450,
+            },
+            updated_at=_now,
+        ),
+        DistrictUnionsResponse(
+            zone=2,  # rep wins both elections -> rep sweep
+            geometry=None,
+            demographic_data={
+                "total_pop_20": 10000,
+                "pres_2020_dem": 300,
+                "pres_2020_rep": 700,
+                "sen_2020_dem": 350,
+                "sen_2020_rep": 650,
+            },
+            updated_at=_now,
+        ),
+        DistrictUnionsResponse(
+            zone=3,  # dem wins pres, rep wins sen -> swing
+            geometry=None,
+            demographic_data={
+                "total_pop_20": 10000,
+                "pres_2020_dem": 600,
+                "pres_2020_rep": 400,
+                "sen_2020_dem": 400,
+                "sen_2020_rep": 600,
+            },
+            updated_at=_now,
+        ),
+        DistrictUnionsResponse(
+            zone=4,  # rep wins pres, dem wins sen -> swing
+            geometry=None,
+            demographic_data={
+                "total_pop_20": 10000,
+                "pres_2020_dem": 450,
+                "pres_2020_rep": 550,
+                "sen_2020_dem": 550,
+                "sen_2020_rep": 450,
+            },
+            updated_at=_now,
+        ),
+    ]
+    ctx = _StubEvaluationContext(district_stats)
+    result = competitive_metrics(ctx)
+    assert result["dem_sweep_districts"] == [1]
+    assert result["rep_sweep_districts"] == [2]
+    assert result["swing_districts"] == [3, 4]
+    assert result["contest_dem_vote_shares"] == sorted(
+        [0.6, 0.55, 0.3, 0.35, 0.6, 0.4, 0.45, 0.55]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -551,14 +671,14 @@ _GRID_EXPECTED_PROPORTIONALITY = _elec(
     }
 )
 
-_GRID_EXPECTED_COMPETITIVENESS = CompetitiveMetrics(
-    n_dem_districts=0,
-    n_rep_districts=0,
-    n_swing_districts=8,
-    n_competitive_districts=29,
-    n_districts=8,
-    n_elections=7,
-)
+_GRID_EXPECTED_COMPETITIVENESS = {
+    "n_dem_districts": 0,
+    "n_rep_districts": 0,
+    "n_swing_districts": 8,
+    "n_competitive_districts": 29,
+    "n_districts": 8,
+    "n_elections": 7,
+}
 
 
 @pytest.fixture
@@ -572,7 +692,7 @@ def eguia_context(session, grid_shatterable_districtr_map):
 
     Data sourced from _GRID_BLOCK_ROWS / _GRID_VTD_ROWS in conftest.py.
     """
-    COUNTY_CONTEXT._cache.pop(PARENT_GRID_NAME, None)
+    COUNTY_CONTEXT._tables.pop(PARENT_GRID_NAME, None)
     COUNTY_CONTEXT._attempts.pop(PARENT_GRID_NAME, None)
 
     grid_map = session.exec(
@@ -586,7 +706,7 @@ def eguia_context(session, grid_shatterable_districtr_map):
     ctx._districtr_map = grid_map
     yield ctx
 
-    COUNTY_CONTEXT._cache.pop(PARENT_GRID_NAME, None)
+    COUNTY_CONTEXT._tables.pop(PARENT_GRID_NAME, None)
     COUNTY_CONTEXT._attempts.pop(PARENT_GRID_NAME, None)
 
 
@@ -656,83 +776,46 @@ def test_eguia_raises_once_attempts_exhausted():
         COUNTY_CONTEXT._attempts.pop(_STUB_TABLE, None)
 
 
-def test_ideals_for_eguia_retries_then_gives_up():
+def test_county_table_retries_then_gives_up():
     """Failures are retried up to MAX_LOAD_ATTEMPTS times; subsequent calls
     raise immediately without hitting the DB."""
     table = GerrydbTableName(_STUB_TABLE)
     singleton = CountyContext()
-    singleton._ensure_county_data = MagicMock()  # type: ignore
-    mock_compute = MagicMock(side_effect=ValueError("no data"))
-    singleton._compute_ideal = mock_compute  # type: ignore
+    mock_load = MagicMock(side_effect=ValueError("no data"))
+    singleton._load = mock_load  # type: ignore
 
     for attempt in range(1, CountyContext.MAX_LOAD_ATTEMPTS + 1):
         with pytest.raises(ValueError):
-            singleton.ideals_for_eguia(table, MagicMock())
-        assert mock_compute.call_count == attempt
+            singleton._table(table, MagicMock())
+        assert mock_load.call_count == attempt
 
     # After exhausting attempts, raises without additional DB work.
     with pytest.raises(ValueError, match="failed to load after"):
-        singleton.ideals_for_eguia(table, MagicMock())
-    assert mock_compute.call_count == CountyContext.MAX_LOAD_ATTEMPTS
+        singleton._table(table, MagicMock())
+    assert mock_load.call_count == CountyContext.MAX_LOAD_ATTEMPTS
 
 
-def test_ideals_for_eguia_recovers_after_transient_failure():
+def test_county_table_recovers_after_transient_failure():
     """A transient failure on one attempt doesn't block a later successful
-    attempt; once recovered, the result is permanently cached and _compute_ideal
-    is never called again."""
+    attempt; once loaded, the table is kept and _load is never called again."""
     table = GerrydbTableName(_STUB_TABLE)
-    good_ideals = {"pres_2020_dem": 0.6, "pres_2020_rep": 0.4}
+    good = CountyTable(populations={}, ideals={ElectionPartyKey("pres_2020_dem"): 0.6})
     singleton = CountyContext()
-    singleton._ensure_county_data = MagicMock()  # type: ignore
-    mock_compute = MagicMock(side_effect=[ValueError("transient"), good_ideals])
-    singleton._compute_ideal = mock_compute  # type: ignore
+    mock_load = MagicMock(side_effect=[ValueError("transient"), good])
+    singleton._load = mock_load  # type: ignore
 
     with pytest.raises(ValueError):
-        singleton.ideals_for_eguia(table, MagicMock())
+        singleton._table(table, MagicMock())
     assert singleton._attempts[table] == 1
 
-    assert singleton.ideals_for_eguia(table, MagicMock()) == good_ideals
-    assert singleton._cache[table] == good_ideals
-
-    # All further calls hit the cache — _compute_ideal is not called again.
-    assert singleton.ideals_for_eguia(table, MagicMock()) == good_ideals
-    assert mock_compute.call_count == 2
-
-
-def test_ensure_county_data_calls_populate_when_no_valid_rows():
-    """_ensure_county_data triggers _populate_county_data when no row with
-    non-null total_pop exists (covers both the no-rows and null-total_pop cases)."""
-    table = GerrydbTableName(_STUB_TABLE)
-    singleton = CountyContext()
-    mock_populate = MagicMock()
-    singleton._populate_county_data = mock_populate  # type: ignore
-
-    mock_session = MagicMock()
-    mock_session.exec.return_value.first.return_value = None
-
-    singleton._ensure_county_data(table, mock_session)
-
-    mock_populate.assert_called_once_with(table, mock_session)
-
-
-def test_ensure_county_data_skips_populate_when_valid_rows_exist():
-    """_ensure_county_data is a no-op when a row with non-null total_pop exists."""
-    table = GerrydbTableName(_STUB_TABLE)
-    singleton = CountyContext()
-    mock_populate = MagicMock()
-    singleton._populate_county_data = mock_populate  # type: ignore
-
-    mock_session = MagicMock()
-    mock_session.exec.return_value.first.return_value = MagicMock()
-
-    singleton._ensure_county_data(table, mock_session)
-
-    mock_populate.assert_not_called()
+    assert singleton._table(table, MagicMock()) is good
+    assert singleton._table(table, MagicMock()) is good
+    assert mock_load.call_count == 2
 
 
 def test_grid_competitiveness_matches_gerrychain(grid_district_context):
     result = competitive_metrics(grid_district_context)
-    assert result == _GRID_EXPECTED_COMPETITIVENESS
+    _assert_competitiveness_matches(result, _GRID_EXPECTED_COMPETITIVENESS)
 
 
 # ---------------------------------------------------------------------------
@@ -741,25 +824,23 @@ def test_grid_competitiveness_matches_gerrychain(grid_district_context):
 # ---------------------------------------------------------------------------
 
 
-def test_populate_county_data_rejects_materialized_view(
-    session, gerrydb_ks_ellis_geos_view
-):
-    """_populate_county_data must raise for materialized views.
+def test_load_rejects_materialized_view(session, gerrydb_ks_ellis_geos_view):
+    """_load must raise for materialized views.
 
     The shatterable gerrydb view (ks_ellis_geos) is a UNION ALL of VTD and
-    block rows. Inserting from it would double-count every county.
+    block rows. Aggregating it would double-count every county.
     The pg_class.relkind guard must raise rather than silently skip.
     """
     shatterable_view = GerrydbTableName("ks_ellis_geos")
 
     with pytest.raises(ValueError, match="plain table"):
-        CountyContext()._populate_county_data(shatterable_view, session)
+        CountyContext()._load(shatterable_view, session)
 
 
 def test_eguia_uses_parent_layer_not_shatterable_view(
     session, gerrydb_ks_ellis_geos_view, ks_ellis_shatterable_districtr_map
 ):
-    """Regression: county_demographics must be keyed by parent_layer (VTD base
+    """Regression: county data must be loaded from parent_layer (VTD base
     table), never by the shatterable UNION ALL view. Aggregating the view would
     double-count every county because both VTD and block rows resolve to the
     same 5-char county GEOID."""
@@ -767,7 +848,7 @@ def test_eguia_uses_parent_layer_not_shatterable_view(
     shatterable_view = GerrydbTableName("ks_ellis_geos")
 
     for key in [parent_layer, shatterable_view]:
-        COUNTY_CONTEXT._cache.pop(key, None)
+        COUNTY_CONTEXT._tables.pop(key, None)
         COUNTY_CONTEXT._attempts.pop(key, None)
 
     try:
@@ -782,7 +863,11 @@ def test_eguia_uses_parent_layer_not_shatterable_view(
                 DistrictUnionsResponse(
                     zone=1,
                     geometry=None,
-                    demographic_data={"pres_20_dem": 100, "pres_20_rep": 200},
+                    demographic_data={
+                        "total_pop_20": 300,
+                        "pres_20_dem": 100,
+                        "pres_20_rep": 200,
+                    },
                     updated_at=_now,
                 )
             ]
@@ -790,31 +875,19 @@ def test_eguia_uses_parent_layer_not_shatterable_view(
         ctx.session = session
         ctx._districtr_map = ks_map
 
-        try:
-            eguia_county(ctx)
-        except ValueError:
-            pass  # Computation may fail if county data lacks election columns; side effects are what matter.
+        with patch.object(COUNTY_CONTEXT, "_load", wraps=COUNTY_CONTEXT._load) as load:
+            try:
+                eguia_county(ctx)
+            except ValueError:
+                pass  # The fixture table lacks total_pop_20; which table was loaded is what matters.
 
-        parent_rows = session.exec(
-            sqlmodel.select(CountyDemographics).where(
-                CountyDemographics.gerrydb_table_name == parent_layer
-            )
-        ).all()
-        assert (
-            len(parent_rows) > 0
-        ), "county_demographics must be populated from parent_layer (VTD base table)"
-
-        view_rows = session.exec(
-            sqlmodel.select(CountyDemographics).where(
-                CountyDemographics.gerrydb_table_name == shatterable_view
-            )
-        ).all()
-        assert (
-            len(view_rows) == 0
-        ), "county_demographics must not be populated from a materialized view"
+        loaded = {call.args[0] for call in load.call_args_list}
+        assert loaded == {
+            parent_layer
+        }, "county data must be loaded from parent_layer only"
     finally:
         for key in [parent_layer, shatterable_view]:
-            COUNTY_CONTEXT._cache.pop(key, None)
+            COUNTY_CONTEXT._tables.pop(key, None)
             COUNTY_CONTEXT._attempts.pop(key, None)
 
 
@@ -961,19 +1034,112 @@ def test_fuzz_competitive_metrics_invariants(district_stats):
     n_e = len(_FUZZ_ELECTIONS)
     assert result["n_districts"] == n
     assert result["n_elections"] == n_e
-    for key in (
-        "n_dem_districts",
-        "n_rep_districts",
-        "n_swing_districts",
-        "n_competitive_districts",
-    ):
-        assert result[key] >= 0, f"{key} is negative"
-    # every district must be dem, rep, or swing
     assert (
-        result["n_dem_districts"]
-        + result["n_rep_districts"]
-        + result["n_swing_districts"]
+        len(result["dem_sweep_districts"])
+        + len(result["rep_sweep_districts"])
+        + len(result["swing_districts"])
         == n
     )
-    # competitive contests counted per (district, election) pair
-    assert result["n_competitive_districts"] <= n * n_e
+    # sweep and swing lists are disjoint
+    assert not (set(result["dem_sweep_districts"]) & set(result["rep_sweep_districts"]))
+    assert not (set(result["dem_sweep_districts"]) & set(result["swing_districts"]))
+    assert not (set(result["rep_sweep_districts"]) & set(result["swing_districts"]))
+
+    # Independent oracle from ctx.dem_wins/rep_wins, not just cardinalities —
+    # catches a party swap (dem_sweep_districts/rep_sweep_districts labeled
+    # backwards), which the checks above alone can't (found via mutation
+    # testing: swapping the two lists still satisfies every prior assertion).
+    zones = ctx.demographic_data.index
+    dem_sweep_oracle = {
+        z for z in zones if all(ctx.dem_wins[e][z] for e in ctx.elections)
+    }
+    rep_sweep_oracle = {
+        z for z in zones if all(ctx.rep_wins[e][z] for e in ctx.elections)
+    }
+    swing_oracle = set(zones) - dem_sweep_oracle - rep_sweep_oracle
+    assert set(result["dem_sweep_districts"]) == dem_sweep_oracle
+    assert set(result["rep_sweep_districts"]) == rep_sweep_oracle
+    assert set(result["swing_districts"]) == swing_oracle
+
+    assert result["contest_dem_vote_shares"] == sorted(
+        result["contest_dem_vote_shares"]
+    )
+    for s in result["contest_dem_vote_shares"]:
+        assert 0.0 <= s <= 1.0, f"vote share {s} outside [0, 1]"
+    # Independent oracle for the flat share list itself, from dem_votes/
+    # total_votes directly — pins the zero-vote mask exactly (rather than via
+    # an incidental NaN range failure) and confirms it's Dem share, not Rep.
+    share_oracle = sorted(
+        float(ctx.dem_votes[e][z]) / float(ctx.total_votes[e][z])
+        for e in ctx.elections
+        for z in zones
+        if ctx.total_votes[e][z] > 0
+    )
+    assert result["contest_dem_vote_shares"] == pytest.approx(share_oracle)
+
+
+def test_eguia_ideal_refreshes_for_column_added_after_caching(eguia_context):
+    """A column added to the parent table after its ideals were cached gets an
+    ideal on first request, without clearing the cache or restarting."""
+    session = eguia_context.session
+    COUNTY_CONTEXT._table(PARENT_GRID_NAME, session)
+    assert (
+        ElectionPartyKey("pres_2028_dem")
+        not in COUNTY_CONTEXT._tables[PARENT_GRID_NAME].ideals
+    )
+
+    session.execute(
+        sqlalchemy.text(
+            f"ALTER TABLE gerrydb.{PARENT_GRID_NAME} "
+            "ADD COLUMN pres_2028_dem integer, ADD COLUMN pres_2028_rep integer"
+        )
+    )
+    session.execute(
+        sqlalchemy.text(
+            f"UPDATE gerrydb.{PARENT_GRID_NAME} "
+            "SET pres_2028_dem = pres_2016_dem, pres_2028_rep = pres_2016_rep"
+        )
+    )
+    session.commit()
+    try:
+        ideal = COUNTY_CONTEXT.eguia_ideal(
+            PARENT_GRID_NAME, ElectionPartyKey("pres_2028_dem"), session
+        )
+        expected = COUNTY_CONTEXT.eguia_ideal(
+            PARENT_GRID_NAME, ElectionPartyKey("pres_2016_dem"), session
+        )
+        assert ideal == pytest.approx(expected)
+    finally:
+        session.execute(
+            sqlalchemy.text(
+                f"ALTER TABLE gerrydb.{PARENT_GRID_NAME} "
+                "DROP COLUMN pres_2028_dem, DROP COLUMN pres_2028_rep"
+            )
+        )
+        session.commit()
+
+
+def test_compute_ideal_weights_won_counties_by_population():
+    """Each party's ideal is the population share of the counties it won; a tied
+    county counts for neither, and elections without both parties are skipped."""
+    counties = pd.DataFrame(
+        {
+            "total_pop_20": [100, 200, 700],
+            "pres_20_dem": [60, 10, 50],
+            "pres_20_rep": [40, 90, 50],
+            "sen_20_dem": [1, 1, 1],
+        },
+        index=["01001", "01003", "01005"],
+    )
+    assert CountyContext._compute_ideal(counties) == {
+        ElectionPartyKey("pres_20_dem"): pytest.approx(0.1),
+        ElectionPartyKey("pres_20_rep"): pytest.approx(0.2),
+    }
+
+
+def test_compute_ideal_raises_on_zero_population():
+    counties = pd.DataFrame(
+        {"total_pop_20": [0, 0], "pres_20_dem": [1, 2], "pres_20_rep": [2, 1]}
+    )
+    with pytest.raises(ValueError, match="population is zero"):
+        CountyContext._compute_ideal(counties)

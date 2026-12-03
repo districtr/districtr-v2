@@ -30,12 +30,16 @@ export interface AssignmentsCreate {
     num_districts?: number | null;
     num_communities?: number | null;
     community_metadata_list?: Community[] | null;
+    zone_aliases?: Record<string, string> | null;
+    zone_order?: number[] | null;
   };
   comments?: DocumentCommentCreate[] | null;
 }
 export interface AssignmentsCreateResponse {
   assignments_inserted: number;
   updated_at: string;
+  /** SHA-256 of the stored plan (district maps); see hashAssignments. */
+  assignments_hash?: string;
 }
 
 export interface AssignmentsReset {
@@ -65,10 +69,17 @@ export interface StatusObject {
 export interface DocumentMetadata {
   name: string | null;
   group: string | null;
-  tags: string | null;
+  tags: string[] | null;
   description: string | null;
   eventId: string | null;
   draft_status: DraftStatus | null;
+  /** District labels, keyed by district number; a district without one shows
+   * its number. */
+  zone_aliases?: Record<string, string> | null;
+  /** District numbers in population-panel order; absent means 1..N. Legacy:
+   * nothing writes it since reordering renumbers districts (reorderZones clears
+   * it), but older plans still carry one and the panel reads it. */
+  zone_order?: number[] | null;
 }
 
 export interface Community {
@@ -84,6 +95,9 @@ export interface Community {
 export interface DocumentObject extends StatusObject {
   document_id: string;
   public_id: number | null;
+  /** Draft-submission finalize capability, present when the document was
+   * created with a portal_id (map-from-portal pathway). */
+  submission_id?: string | null;
   /** True when the map has an edit password; lets read-only viewers unlock draw mode. */
   password_required?: boolean;
   districtr_map_slug: string;
@@ -124,7 +138,6 @@ export interface DocumentComment {
   comment_id?: string; // undefined for local-only comments
   zone?: number | null;
   text: string;
-  moderated?: boolean; // true when comment failed moderation; edit access sees full text
   created_at?: string;
   updated_at?: string;
 }
@@ -135,6 +148,8 @@ export interface MinPublicDocument {
   document_type: 'district' | 'coi';
   map_module: string;
   updated_at: string;
+  /** A visible submission of this map was marked sensitive: blur, don't drop. */
+  nsfw?: boolean;
 }
 
 export interface DocumentCreate {
@@ -144,6 +159,9 @@ export interface DocumentCreate {
   copy_from_doc?: string | number;
   /** 5-char county FIPS to restrict the plan to; set once at creation */
   county_filter?: string[];
+  /** Portal slug: creates a draft submission alongside the document
+   * (the map-from-portal auto-submit pathway). */
+  portal_id?: string | null;
 }
 
 export type ShatterResult = Array<{
@@ -172,54 +190,6 @@ export type MapGroup = {
   name: string;
   slug: string;
 };
-
-export interface CommentCreate {
-  title: string;
-  comment: string;
-  commenter_id: number | null;
-  document_id: string | null;
-}
-
-export interface CommentPublic {
-  created_at: string | null;
-  updated_at: string | null;
-}
-
-export interface CommenterCreate {
-  first_name: string;
-  email: string;
-  salutation: string | null;
-  last_name: string | null;
-  place: string | null;
-  state: string | null;
-  zip_code: string | null;
-}
-
-export interface CommenterPublic {
-  created_at: string | null;
-  updated_at: string | null;
-}
-
-export interface TagPublic {
-  slug: string;
-}
-
-export interface TagCreate {
-  tag: string;
-}
-
-export interface FullCommentForm {
-  comment: CommentCreate;
-  commenter: CommenterCreate;
-  tags: TagCreate[];
-  turnstile_token: string;
-}
-
-export interface FullCommentFormResponse {
-  comment: CommentPublic;
-  commenter: CommenterPublic;
-  tags: TagPublic[];
-}
 
 export interface Overlay {
   overlay_id: string;

@@ -6,6 +6,7 @@ from sqlmodel import (
     Column,
     String,
     MetaData,
+    UniqueConstraint,
 )
 from enum import Enum
 from app.constants import DOCUMENT_SCHEMA
@@ -32,6 +33,16 @@ class DocumentDraftStatus(str, Enum):
     ready_to_share = "ready_to_share"
 
 
+# Statuses that "submit" a map: tagged gallery listings default to these, and
+# reaching one auto-finalizes a portal draft submission when the portal's
+# collection mode is auto (app/main.py). Mirrors the frontend's
+# SUBMITTED_STATUSES (constants/document/draftStatus.ts).
+SUBMITTED_DRAFT_STATUSES = (
+    DocumentDraftStatus.in_progress,
+    DocumentDraftStatus.ready_to_share,
+)
+
+
 class DocumentShareResponse(BaseModel):
     token: str
     public_id: int
@@ -46,6 +57,8 @@ class MapDocumentToken(TimeStampMixin, SQLModel, table=True):
 
     metadata = MetaData(schema=DOCUMENT_SCHEMA)
     __tablename__ = "map_document_token"  # pyright: ignore
+    # Declared so autogenerate keeps it; 239ca64ca70d dropped it once already.
+    __table_args__ = (UniqueConstraint("document_id", name="unique_document"),)
     token_id: str = Field(
         UUIDType,
         primary_key=True,

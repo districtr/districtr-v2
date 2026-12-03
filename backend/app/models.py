@@ -16,7 +16,7 @@ from sqlmodel import (
     Index,
 )
 from sqlalchemy.types import ARRAY
-from sqlalchemy.dialects.postgresql import JSON, ENUM, TIMESTAMP
+from sqlalchemy.dialects.postgresql import JSON, JSONB, ENUM, TIMESTAMP
 from sqlalchemy import Float, SmallInteger, text
 import pydantic_geojson
 from app.constants import DOCUMENT_SCHEMA
@@ -31,7 +31,11 @@ from geoalchemy2 import Geometry
 MAX_COMMUNITY_NAME_LENGTH = 40
 COMMUNITY_HTML_TAG_RE = re.compile(r"<[^>]+>")
 COMMUNITY_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
-COMMUNITY_WHITESPACE_RE = re.compile(r"\s+")
+# Spelled out rather than \s so the frontend twin (app/src/app/utils/sanitize.ts)
+# can match it exactly: JS's \s is a different set. This is str.isspace()'s set.
+COMMUNITY_WHITESPACE_RE = re.compile(
+    r"[\t\n\v\f\r \x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+"
+)
 
 
 class GeoUnitType(StrEnum):
@@ -57,7 +61,95 @@ def sanitize_community_name(name: str) -> str:
     without_format_chars = "".join(
         c for c in without_control_chars if unicodedata.category(c) != "Cf"
     )
-    return without_format_chars.strip()
+    # Again after the removals, so cleaning a clean name changes nothing: a
+    # dropped zero-width space can leave two spaces side by side, and a dropped
+    # tag can leave a letter and its accent to compose.
+    collapsed_again = COMMUNITY_WHITESPACE_RE.sub(" ", without_format_chars)
+    return unicodedata.normalize("NFKC", collapsed_again).strip()
+
+
+# The most districts a plan can have.
+MAX_NUM_DISTRICTS = 538
+# Digits in the largest district number: longer keys are refused before int(),
+# which raises on strings past Python's 4,300-digit limit.
+MAX_ZONE_KEY_DIGITS = len(str(MAX_NUM_DISTRICTS))
+
+
+def _zone_key(zone: str) -> int | None:
+    """The district number a zone_aliases key names: ASCII digits in canonical
+    form ("3", not "03"), short enough to be a district; else None."""
+    if not (0 < len(zone) <= MAX_ZONE_KEY_DIGITS and zone.isascii() and zone.isdigit()):
+        return None
+    number = int(zone)
+    return number if number > 0 and str(number) == zone else None
+
+
+def clean_zone_aliases(
+    aliases: dict[str, str] | None, strict: bool = False
+) -> dict[str, str] | None:
+    """District labels, sanitized, with blank ones dropped. A key that isn't a
+    district number is dropped when reading stored labels, and refused with
+    `strict` (a client's write). The checks that need the plan's district count
+    are in check_zone_labels_for_plan."""
+    if aliases is None:
+        return None
+    if strict and len(aliases) > MAX_NUM_DISTRICTS:
+        raise ValueError(f"At most {MAX_NUM_DISTRICTS} district labels")
+    cleaned: dict[str, str] = {}
+    for zone, alias in aliases.items():
+        if _zone_key(zone) is None:
+            if strict:
+                raise ValueError(
+                    f"District label keys must be district numbers: {zone[:12]!r}"
+                )
+            continue
+        label = (
+            # rstrip: a cut can end on a space the next cleaning would strip.
+            sanitize_community_name(alias)[:MAX_COMMUNITY_NAME_LENGTH].rstrip()
+            if isinstance(alias, str)
+            else ""
+        )
+        if label:
+            cleaned[zone] = label
+    return cleaned
+
+
+def validate_zone_order(order: list[int] | None) -> list[int] | None:
+    """Strict check of a client's panel order: distinct positive district
+    numbers. Their range is checked in check_zone_labels_for_plan."""
+    if order is None:
+        return None
+    if len(order) > MAX_NUM_DISTRICTS:
+        raise ValueError(f"At most {MAX_NUM_DISTRICTS} districts in zone_order")
+    if any(zone < 1 for zone in order) or len(set(order)) != len(order):
+        raise ValueError("zone_order must list distinct district numbers")
+    return order
+
+
+def check_zone_labels_for_plan(
+    aliases: dict[str, str] | None, order: list[int] | None, num_districts: int
+) -> str | None:
+    """Why the labels or order don't fit a plan with `num_districts` districts,
+    or None. Every district shows its label, or its number by default, and no
+    two districts may show the same one."""
+    if aliases is not None:
+        for zone in aliases:
+            if int(zone) > num_districts:
+                return (
+                    f"District {zone} is not in this plan of {num_districts} districts"
+                )
+        seen: set[str] = set()
+        for zone in range(1, num_districts + 1):
+            label = aliases.get(str(zone), str(zone))
+            # Case-insensitive; the client twin uses toLowerCase().
+            key = label.lower()
+            if key in seen:
+                # Users never see district numbers, only labels.
+                return f"Two districts have the same label, {label!r}"
+            seen.add(key)
+    if order is not None and any(zone > num_districts for zone in order):
+        return f"zone_order lists a district this plan of {num_districts} doesn't have"
+    return None
 
 
 class DistrictrMap(TimeStampMixin, SQLModel, table=True):
@@ -123,6 +215,12 @@ class DistrictrMap(TimeStampMixin, SQLModel, table=True):
     comment_length_limit: int | None = Field(nullable=True)
     # Maximum number of comments per document
     comment_count_limit: int | None = Field(nullable=True)
+    # Descriptive metadata for module pickers (CMS) and listings.
+    description: str | None = Field(nullable=True)
+    state_abbr: str | None = Field(nullable=True)
+    state_name: str | None = Field(nullable=True)
+    # Free text, e.g. "Congressional", "State House", "State Senate", "Custom"
+    boundary_type: str | None = Field(nullable=True)
 
 
 class DistrictrMapPublic(BaseModel):
@@ -160,41 +258,16 @@ class DistrictrMapUpdate(BaseModel):
     statefps: list[str] | None = None
     comment_length_limit: int | None = None
     comment_count_limit: int | None = None
+    description: str | None = None
+    state_abbr: str | None = None
+    state_name: str | None = None
+    boundary_type: str | None = None
 
 
 class GerryDBTable(TimeStampMixin, SQLModel, table=True):
     uuid: str = Field(sa_column=Column(UUIDType, unique=True, primary_key=True))
     # Must correspond to the layer name in the tileset
     name: str = Field(nullable=False, unique=True)
-
-
-class ParentChildEdges(TimeStampMixin, SQLModel, table=True):
-    __table_args__ = (
-        UniqueConstraint(
-            "districtr_map",
-            "parent_path",
-            "child_path",
-            name="districtr_map_parent_child_edge_unique",
-        ),
-        Index(
-            "idx_parentchildedges_child_path_districtr_map",
-            "child_path",
-            "districtr_map",
-        ),
-        {"postgresql_partition_by": "LIST (districtr_map)"},
-    )
-    __tablename__ = "parentchildedges"
-
-    districtr_map: str = Field(
-        sa_column=Column(
-            UUIDType,
-            ForeignKey("districtrmap.uuid"),
-            nullable=False,
-            primary_key=True,
-        )
-    )
-    parent_path: str = Field(sa_column=Column(String, nullable=False, primary_key=True))
-    child_path: str = Field(sa_column=Column(String, nullable=False, primary_key=True))
 
 
 class DocumentMetadata(BaseModel):
@@ -204,6 +277,17 @@ class DocumentMetadata(BaseModel):
     description: str | None = None
     event_id: str | None = None
     draft_status: DocumentDraftStatus | None = DocumentDraftStatus.scratch
+    # Read leniently: this model also shapes GET responses, so stored values
+    # that no longer fit are dropped rather than failing the read.
+    zone_aliases: dict[str, str] | None = None
+    zone_order: list[int] | None = None
+
+    @field_validator("zone_aliases")
+    @classmethod
+    def sanitize_zone_aliases(
+        cls, value: dict[str, str] | None
+    ) -> dict[str, str] | None:
+        return clean_zone_aliases(value)
 
 
 class CommunityMetadata(BaseModel):
@@ -290,6 +374,16 @@ class Document(TimeStampMixin, SQLModel, table=True):
         sa_column=Column(JSON, nullable=True)
     )
     map_metadata: DocumentMetadata | None = Field(sa_column=Column(JSON, nullable=True))
+    # The portal this map was created to fit, or None. A map belongs to at most
+    # one portal: stamped at creation for maps started from a portal page and
+    # on the clone for form/finalize submissions; other portals borrow a map by
+    # listing its id. The FK to comments.form_configs (ON UPDATE CASCADE, ON
+    # DELETE SET NULL) is appended in app/submissions/models.py: FormConfig
+    # imports this module, so declaring it here would be circular.
+    portal_id: str | None = Field(
+        default=None,
+        sa_column=Column(String(255), nullable=True, index=True),
+    )
     document_type: DocumentType = Field(
         sa_column=Column(
             ENUM(
@@ -303,8 +397,9 @@ class Document(TimeStampMixin, SQLModel, table=True):
         )
     )
     # Bumped only on assignment writes that actually change geo_id → zone
-    # mapping. Drives per-zone district_unions cache invalidation and the
-    # CDN-vs-inline branch in /stats.
+    # mapping. Drives per-zone district_unions cache invalidation, the
+    # CDN-vs-inline branch in /stats, and (with stats_published_at) which
+    # plans the nightly refresh rebuilds (app/stats_refresh.py).
     assignments_updated_at: datetime = Field(
         sa_column=Column(
             TIMESTAMP(timezone=True),
@@ -312,9 +407,10 @@ class Document(TimeStampMixin, SQLModel, table=True):
             server_default=text("NOW()"),
         )
     )
-    # Last successful upload of plans/display/{public_id}.geojson to S3.
-    # Compared against assignments_updated_at to decide if the CDN object is
-    # fresh enough to redirect to.
+    # Last successful upload of plans/display/{public_id}.geojson to S3,
+    # stamped with the assignments_updated_at it was built from. Compared
+    # against assignments_updated_at to decide if the CDN object is fresh
+    # enough to redirect to; older means the nightly refresh's work list.
     stats_published_at: datetime | None = Field(
         sa_column=Column(TIMESTAMP(timezone=True), nullable=True)
     )
@@ -329,6 +425,9 @@ class DocumentCreate(BaseModel):
     assignments: list[list[str]] | None = None  # Option to load block assignments
     # 5-char county FIPS to restrict the plan to; set once at creation
     county_filter: list[str] | None = None
+    # Portal slug: when set, a draft submission is created alongside the
+    # document (the map-from-portal auto-submit pathway).
+    portal_id: str | None = None
 
 
 # TODO: Remove this table
@@ -352,7 +451,6 @@ class DocumentCommentPublic(BaseModel):
     comment_id: str
     zone: int | None = None
     text: str
-    moderated: bool = False  # True when comment failed moderation; edit access sees full text, public sees placeholder
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -361,7 +459,9 @@ class DocumentCommentCreate(BaseModel):
     """Create/update a document comment. If comment_id is provided, it's an update."""
 
     comment_id: int | None = None
-    zone: int | None = None
+    # ge=0 mirrors comments.district_notes' zone_non_negative CHECK so bad
+    # input 422s instead of surfacing as an IntegrityError 500.
+    zone: int | None = Field(default=None, ge=0)
     text: str
 
 
@@ -406,13 +506,31 @@ class DocumentCreatePublic(DocumentPublic):
     inserted_assignments: int
     skipped_geo_ids: list[str] = []
     zone_label_remapping: dict[str, int] = {}
+    # Draft-submission write capability, present when portal_id was given.
+    submission_id: str | None = None
 
 
 class Assignments(SQLModel, table=True):
+    """Read-only view: one row per (document, unit), expanded from
+    DocumentAssignments. Write to DocumentAssignments instead; alembic
+    ignores this name (env.py)."""
+
     metadata = MetaData(schema=DOCUMENT_SCHEMA)
     document_id: str = Field(sa_column=Column(UUIDType, primary_key=True))
     geo_id: str = Field(primary_key=True)
     zone: int | None
+
+
+class DocumentAssignments(SQLModel, table=True):
+    """A document's district assignments as one jsonb object, {geo_id: zone}
+    (zone null = unassigned). No row and {} both mean an empty plan."""
+
+    __tablename__ = "document_assignments"
+    metadata = MetaData(schema=DOCUMENT_SCHEMA)
+    document_id: str = Field(sa_column=Column(UUIDType, primary_key=True))
+    assignments: dict = Field(
+        sa_column=Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    )
 
 
 class CommunityAssignments(SQLModel, table=True):
@@ -430,6 +548,21 @@ class AssignmentsMetadata(BaseModel):
     num_districts: int | None = None
     num_communities: int | None = None
     community_metadata_list: list[CommunityMetadata] | None = None
+    # District labels ({"3": "North Shore"}) and panel order (district numbers,
+    # first row first), stored in document.map_metadata. {} / [] reset them to
+    # the defaults (each district's number; 1..N), None leaves them as stored.
+    zone_aliases: dict[str, str] | None = None
+    zone_order: list[int] | None = None
+
+    @field_validator("zone_aliases")
+    @classmethod
+    def check_zone_aliases(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        return clean_zone_aliases(value, strict=True)
+
+    @field_validator("zone_order")
+    @classmethod
+    def check_zone_order(cls, value: list[int] | None) -> list[int] | None:
+        return validate_zone_order(value)
 
 
 class AssignmentsCreate(BaseModel):
@@ -490,33 +623,54 @@ class MapGroup(SQLModel, table=True):
 
 class DistrictrMapsToGroups(SQLModel, table=True):
     __tablename__ = "districtrmaps_to_groups"
+    # Surrogate PK so external admin tooling (Django/Wagtail) can edit rows;
+    # the (districtrmap_uuid, group_slug) pair remains unique.
+    id: int | None = Field(default=None, primary_key=True)
     districtrmap_uuid: str = Field(
-        sa_column=Column(UUIDType, ForeignKey("districtrmap.uuid"), primary_key=True)
+        sa_column=Column(
+            UUIDType,
+            ForeignKey("districtrmap.uuid", ondelete="CASCADE"),
+            nullable=False,
+        )
     )
     group_slug: str = Field(
         sa_column=Column(
             String,
-            ForeignKey("map_group.slug"),
-            primary_key=True,
+            ForeignKey("map_group.slug", ondelete="CASCADE"),
+            nullable=False,
         )
+    )
+    __table_args__ = (
+        UniqueConstraint("districtrmap_uuid", "group_slug", name="group_map_unique"),
     )
 
 
 class DistrictrMapOverlays(SQLModel, table=True):
     __tablename__ = "districtrmap_overlays"
+    # Surrogate PK so external admin tooling (Django/Wagtail) can edit rows;
+    # the (districtr_map_id, overlay_id) pair remains unique.
+    id: int | None = Field(default=None, primary_key=True)
     districtr_map_id: str = Field(
         sa_column=Column(
             UUIDType,
             ForeignKey("districtrmap.uuid", ondelete="CASCADE"),
-            primary_key=True,
+            nullable=False,
         )
     )
     overlay_id: str = Field(
         sa_column=Column(
             UUIDType,
             ForeignKey("overlay.overlay_id", ondelete="CASCADE"),
-            primary_key=True,
+            nullable=False,
         )
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "districtr_map_id", "overlay_id", name="districtrmap_overlays_unique"
+        ),
+        # Created by migration 24137793FE9B; declared here so autogenerate
+        # doesn't propose dropping it.
+        Index("idx_districtrmap_overlays_overlay_id", "overlay_id"),
     )
 
 
@@ -577,5 +731,7 @@ class DistrictUnionsResponse(BaseModel):
     # Native GeoJSON object (Postgres ST_AsGeoJSON(...)::json) — avoids the
     # client-side double-parse of a JSON-encoded string inside the outer JSON.
     geometry: dict | None
-    demographic_data: dict[str, int] | None
+    # float, not int: ACS-derived columns are prorated tract counts, so the
+    # per-district sums carry fractional parts (decennial columns stay whole).
+    demographic_data: dict[str, float] | None
     updated_at: datetime

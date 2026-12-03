@@ -63,24 +63,26 @@ export const CoiBlockLayers: React.FC<{
         />
       )}
 
+      {/* Anchored above the boundary/overlay layers so the unassigned
+          highlight isn't hidden under county lines. */}
       <ZoneHighlightLayer
         id={CANONICAL_LAYER_IDS.BLOCK[scope].HIGHLIGHT}
         sourceLayerId={sourceLayerId}
         filter={layerFilter}
-        beforeId={DEFAULT_BLOCK_LAYER_ORDER.zoneBeforeId}
+        beforeId={DEFAULT_BLOCK_LAYER_ORDER.highlightBeforeId}
       />
       <Layer
         id={CANONICAL_LAYER_IDS.BLOCK[scope].HOVER}
         source={BLOCK_SOURCE_ID}
         source-layer={sourceLayerId}
         filter={layerFilter}
-        beforeId={CANONICAL_LAYER_IDS.BLOCK[scope].HIGHLIGHT}
+        beforeId={DEFAULT_BLOCK_LAYER_ORDER.zoneBeforeId}
         type="fill"
         layout={{visibility: 'visible'}}
         paint={{
-          // Keep a canonical interactive layer for brush hit-testing.
-          'fill-opacity': 0.001,
-          // Must stay visually transparent because shared map subscriptions mutate this layer opacity.
+          // Hit-testing only: MapLibre skips drawing a zero-opacity fill but still
+          // queries it.
+          'fill-opacity': 0,
           'fill-color': 'rgba(0,0,0,0)',
         }}
       />

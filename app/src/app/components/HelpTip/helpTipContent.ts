@@ -13,32 +13,12 @@ export interface HelpTipEntry {
   linkSuffix?: string;
 }
 
-// Map Layers' Demographics/Elections sections are live lists of map-display
-// toggles — self-explanatory, but worth a demonstration link. Declared ahead
-// of helpTipContent so the stacked layout's combined tips (below) can compose
-// from these instead of duplicating videoFile/guideAnchor in a second literal.
-const demographicsMapLayerTip = {
-  title: 'Demographics',
-  text: '',
-  videoFile: 'demographics_panel.webm',
-  guideAnchor: 'demographics',
-};
-const electionsMapLayerTip = {
-  title: 'Elections',
-  text: '',
-  videoFile: 'election_panel.webm',
-  guideAnchor: 'elections',
-};
-// Stats' Demographics/Elections sections are data tables — worth explaining
-// what they show, but with nothing to demonstrate.
-const demographicsStatsTip = {
-  title: 'Demographics',
-  text: 'Click here to view the racial makeup of your districts.',
-};
-const electionsStatsTip = {
-  title: 'Elections',
-  text: 'Click here to view how your districts would have performed in past elections.',
-};
+// Stats' Demographics/Elections text — declared ahead of helpTipContent so
+// the stacked layout's combined tips (below) can reuse it instead of
+// duplicating it.
+const demographicsStatsText = 'Click here to view the racial makeup of your districts.';
+const electionsStatsText =
+  'Click here to view how your districts would have performed in past elections.';
 
 // Not annotated as `Record<string, HelpTipEntry>` on purpose: that annotation would widen
 // `keyof typeof helpTipContent` to `string | number`, defeating HelpTipKey as a literal-key
@@ -91,6 +71,17 @@ export const helpTipContent = {
     guideAnchor: 'drawing-the-districts',
   },
   // No video for this one yet — text-only, unlike the other brush tips.
+  tuningView: {
+    title: 'Tuning view',
+    text: 'Once districts are close to ideal, the bars look alike. The tuning view keeps the exact population and deviation of each district and shows whether it is contiguous in place of its bar, and turns on population numbers on the map. Contiguity updates each time the map saves.',
+  },
+  // No video for this one yet — text-only, unlike the other brush tips.
+  showPopulationTooltip: {
+    title: 'Show population tooltip',
+    text: "Shows the total population of areas the brush can paint. Forbid paint-over areas or locked districts aren't counted.",
+    guideAnchor: 'drawing-the-districts',
+  },
+  // No video for this one yet — text-only, unlike the other brush tips.
   disallowPaintOver: {
     title: 'Disallow paint over',
     text: 'When enabled, the brush will only add unassigned units, leaving painted areas untouched.',
@@ -110,7 +101,7 @@ export const helpTipContent = {
     title: 'Visual settings',
     text: 'Click to see a list of controls for what the map shows',
     videoFile: 'visual_settings.webm',
-    guideAnchor: 'visual-settings',
+    guideAnchor: 'map-layers',
     linkSuffix:
       'on how to hide painted districts, toggle county boundaries, or highlight unassigned areas that still need a district.',
   },
@@ -121,13 +112,17 @@ export const helpTipContent = {
   districtLock: {
     title: 'Locking districts',
     text: 'Toggle it to protect this district from being painted over or erased.',
-    videoFile: 'district_lock.webm',
-    guideAnchor: 'district-overview',
+    videoFile: 'lock_district.webm',
+    guideAnchor: 'population',
+  },
+  districtFocus: {
+    title: 'Focusing districts',
+    text: 'Focus: mark districts to work on together. Choose Show focused districts to narrow the district tables to them.',
   },
   idealPopulation: {
     title: 'Ideal population',
     text: 'The ideal population is the total population divided by the number of districts. Each district should be as close to this number as possible so everyone has equal representation.',
-    guideAnchor: 'district-overview',
+    guideAnchor: 'population',
   },
   topToBottomDeviation: {
     title: 'Top-to-bottom deviation',
@@ -139,29 +134,54 @@ export const helpTipContent = {
   },
   maxDeviation: {
     title: 'Maximum deviation',
-    text: 'The maximum deviation is the largest deviation from the ideal population. You can use either a percentage of the ideal population, or a fixed number of people.',
+    text: 'The maximum deviation is the largest deviation from the ideal population, shown as a number of people and as a percentage of the ideal population.',
   },
   // Stacked layout's Demographics accordion combines the Map Layers and Stats
-  // tabs' content into one section, so its tip carries both the text and the
-  // demonstration link those two tabs otherwise split between them below —
-  // composed from those two tips rather than duplicating either.
+  // tabs' content into one section, and keeps the original panel clip (which
+  // shows both halves together) rather than either tab's own split-out clip.
+  // Text is still shared with demographicsStats, since that description
+  // holds regardless.
   demographics: {
-    ...demographicsMapLayerTip,
-    text: demographicsStatsTip.text,
+    title: 'Demographics',
+    text: demographicsStatsText,
+    videoFile: 'demographics_panel.webm',
+    // Covers both the Map Layers and Stats tabs' content at once here, so
+    // neither sub-anchor alone represents it — points at the section itself.
+    guideAnchor: 'data-tabs',
   },
-  demographicsMapLayer: demographicsMapLayerTip,
-  demographicsStats: demographicsStatsTip,
+  // Map Layers' Demographics section is a live list of map-display toggles —
+  // self-explanatory, but worth a demonstration link.
+  demographicsMapLayer: {
+    title: 'Demographics',
+    text: '',
+    videoFile: 'demographics_display.webm',
+    guideAnchor: 'map-layers',
+  },
+  demographicsStats: {
+    title: 'Demographics',
+    text: demographicsStatsText,
+  },
   elections: {
-    ...electionsMapLayerTip,
-    text: electionsStatsTip.text,
+    title: 'Elections',
+    text: electionsStatsText,
+    videoFile: 'election_panel.webm',
+    guideAnchor: 'data-tabs',
   },
-  electionsMapLayer: electionsMapLayerTip,
-  electionsStats: electionsStatsTip,
+  electionsMapLayer: {
+    title: 'Elections',
+    text: '',
+    videoFile: 'election_display.webm',
+    guideAnchor: 'map-layers',
+  },
+  electionsStats: {
+    title: 'Elections',
+    text: electionsStatsText,
+  },
   mapValidation: {
     title: 'Validity check',
     text: 'Click here to see whether your map is missing any geographic units, and whether each district forms a single, connected shape.',
     videoFiles: ['completeness_check.webm', 'contiguity_check.webm'],
-    guideAnchor: 'map-validation',
+    guideAnchor: 'stats',
   },
   boundariesAndAreas: {
     title: 'Boundaries and areas',
@@ -178,13 +198,13 @@ export const helpTipContent = {
   },
   editMapDetails: {
     title: 'Edit map names and details',
-    text: 'Click here to rename your map, add a description, or update its draft status.',
+    text: 'Click here to rename your map, add a description, or update its map status.',
     videoFile: 'edit_metadata.webm',
     guideAnchor: 'edit-map-names-and-details',
   },
   mapActions: {
     title: 'Map actions',
-    text: 'Share a link to your map, or export it as a CSV, GeoJSON, Shapefile, or JSON.',
+    text: 'Share a link to your map, export it as a CSV, GeoJSON, Shapefile, or JSON, or customize district colors.',
     videoFiles: ['share_map.webm', 'export.webm'],
     guideAnchor: 'saving-sharing-importing-and-exporting',
   },
@@ -197,6 +217,10 @@ export const helpTipContent = {
   // No video for either of these — they're live status indicators, not features to
   // demo, so `text` is always supplied via HelpTip's override prop instead of this
   // fallback (kept only so the entry satisfies HelpTipEntry's required `text`).
+  freedomToVoteTest: {
+    title: 'Freedom-to-Vote test',
+    text: 'Proposed in the Freedom to Vote Act (S.2747, 117th Congress, 2021). See Duchin & Schoenbach, "Redistricting for Proportionality" (2022). It tests whether a plan\'s seat share is reliably proportional to its vote share (specifically, whether absolute disproportionality stays within max(7%, 1/number of seats)) among the two most recent Presidential elections and two most recent Senate elections.',
+  },
   saveStatus: {
     title: 'Autosave',
     text: 'Autosave is on: changes save automatically after 30 seconds of inactivity.',
