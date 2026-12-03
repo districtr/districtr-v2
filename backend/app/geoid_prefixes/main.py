@@ -18,7 +18,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     String,
-    Table,
+    TableClause,
     any_,
     bindparam,
     column,
@@ -125,7 +125,7 @@ def state_module_slug(state_code: str) -> str:
     return f"{abbreviation.lower()}_custom_districts_v2"
 
 
-def _layer(name: str) -> Table:
+def _layer(name: str) -> TableClause:
     return table(name, column("path", String), schema=GERRY_DB_SCHEMA)
 
 
