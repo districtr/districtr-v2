@@ -248,8 +248,10 @@ const GeometryWorker: GeometryWorkerClass = {
     // In-view points per zone; low-population points only as a last resort.
     const populated = new Map<number, number[]>();
     const fallback = new Map<number, number>();
+    let inView = 0;
     for (let i = 0; i < x.length; i++) {
       if (x[i] < minLon || x[i] > maxLon || y[i] < minLat || y[i] > maxLat) continue;
+      inView++;
       const zone = zones[i];
       if (!active.has(zone)) continue;
       if (pop[i] >= MIN_POPULATION) {
@@ -309,6 +311,7 @@ const GeometryWorker: GeometryWorkerClass = {
     return {
       centroids,
       dissolved,
+      inView,
     };
   },
   async getCentroidsFromView({bounds, activeZones, strategy = 'median-point'}) {

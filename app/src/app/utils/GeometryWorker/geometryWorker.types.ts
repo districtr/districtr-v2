@@ -3,6 +3,8 @@ import {LngLatBoundsLike, MapGeoJSONFeature} from 'maplibre-gl';
 export type CentroidReturn = {
   dissolved: GeoJSON.FeatureCollection;
   centroids: GeoJSON.FeatureCollection<GeoJSON.Point>;
+  /** Units (assigned or not) whose points fall in the view. */
+  inView?: number;
 };
 export type MinGeoJSONFeature = Pick<
   MapGeoJSONFeature,

@@ -30,6 +30,9 @@ test('one label per zone, inside the view, sticky across pans', async () => {
   ]);
 
   expect(await labels([-1, -1, 40, 10])).toEqual({1: [5, 5], 2: [21, 0], 3: [30, 0]});
+  // Every unit in view counts, assigned or not; it drives the badges' close-up lift.
+  expect((await GeometryWorker.getMedianPoint([-1, -1, 40, 10], [])).inView).toBe(103);
+  expect((await GeometryWorker.getMedianPoint([0, 0, 3, 3], [])).inView).toBe(16);
 
   // Zoom in on zone 1's corner: the old label is out of view, so re-place inside it.
   const zoomed = await labels([0, 0, 3, 3]);
