@@ -430,7 +430,7 @@ class DocumentCreate(BaseModel):
     # Capped above the largest state's county count (TX, 254).
     county_filter: (
         Annotated[
-            list[Annotated[str, StringConstraints(pattern=r"^\d{5}$")]],
+            list[Annotated[str, StringConstraints(pattern=r"^[0-9]{5}$")]],
             PydanticField(max_length=300),
         ]
         | None

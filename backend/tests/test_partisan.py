@@ -113,6 +113,7 @@ class _StubEvaluationContext(DocumentEvaluationContext):
         # Pre-populate the cached_property by writing to instance __dict__,
         # so the descriptor never fires and never tries to hit the DB.
         self.district_stats = district_stats
+        self.county_filter = None
 
 
 # ---------------------------------------------------------------------------

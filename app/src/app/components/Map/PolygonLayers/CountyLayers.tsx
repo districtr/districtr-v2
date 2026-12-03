@@ -3,7 +3,7 @@ import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useMapStore} from '@/app/store/mapStore';
 import {useOverlayStore} from '@/app/store/overlayStore';
 import {useIsSingleCounty} from '@/app/hooks/useIsSingleCounty';
-import {CONNECTICUT_STATE_FIPS} from '@/app/components/Toolbar/PaintByCounty';
+import {CONNECTICUT_STATE_FIPS} from '@constants/meta/usStates';
 import {GEODATA_URL} from '@/app/utils/api/constants';
 import {FilterSpecification} from 'maplibre-gl';
 import {useMemo} from 'react';

@@ -70,3 +70,10 @@ export const VALID_STATES_LABELS = US_STATE_META.map(
       value: NAME,
     }) as const
 );
+
+/**
+ * Connecticut's TIGER county layer (tl_2023_us_county) has its 2022 planning
+ * regions as county-equivalents, but districtr's geoids still carry the legacy
+ * county FIPS codes, so the two never match.
+ */
+export const CONNECTICUT_STATE_FIPS = '09';

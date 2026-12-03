@@ -367,9 +367,14 @@ class DocumentEvaluationContext:
             )
         return self._districtr_map.parent_geo_unit_type
 
+    @cached_property
+    def county_filter(self) -> list[str] | None:
+        """County FIPS the plan is restricted to, or None for the whole map."""
+        return self._document.county_filter
+
     def _count_units(self, layer: str) -> int:
         """Units in `layer`, limited to the document's county_filter if it has one."""
-        county_filter = self._document.county_filter
+        county_filter = self.county_filter
         where = COUNTY_FILTER_WHERE_SQL if county_filter else ""
         return self.session.execute(
             sqlalchemy.text(

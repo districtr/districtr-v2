@@ -12,6 +12,7 @@ import {getFeaturesIntersectingCounties} from '@utils/map/getFeaturesIntersectin
 import {ACCESS_STATES} from '@constants/document/state';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {HelpTip, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
+import {CONNECTICUT_STATE_FIPS} from '@constants/meta/usStates';
 
 // Connecticut's TIGER county layer (tl_2023_us_county) reflects its 2022
 // switch to planning regions as county-equivalents, but districtr's own block
@@ -19,7 +20,6 @@ import {HelpTip, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
 // county brush can never find any blocks under a "county" queried from that
 // layer there. Disabled outright rather than left to spansMultipleCounties(),
 // which has no way to see this mismatch.
-export const CONNECTICUT_STATE_FIPS = '09';
 
 /** Whether county painting can work on this map at all: LOCAL maps (flag
  * off), Connecticut (see above), and single-county maps can't. Exported for

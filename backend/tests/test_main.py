@@ -2836,6 +2836,7 @@ def test_county_filter_scopes_stats_unassigned_and_extent(
     assert filtered.status_code == 201
     assert filtered.json()["county_filter"] == ["20209"]
     filtered_id = filtered.json()["document_id"]
+    county_extent = filtered.json()["extent"]
 
     unfiltered = client.post(
         "/api/create_document",
@@ -2851,6 +2852,7 @@ def test_county_filter_scopes_stats_unassigned_and_extent(
     assert doc["num_districts"] == 2
     x_min, y_min, x_max, y_max = doc["extent"]
     assert 0 < x_max - x_min < 0.5 and 0 < y_max - y_min < 0.5
+    assert county_extent == doc["extent"]  # create response zooms the same way
 
     def unassigned_vap(document_id):
         response = client.put(
@@ -2915,6 +2917,7 @@ def test_county_filter_scopes_stats_unassigned_and_extent(
     assert copy.status_code == 201
     assert copy.json()["county_filter"] == ["20209"]
     assert copy.json()["num_districts"] == 4
+    assert copy.json()["extent"] == county_extent
 
 
 @pytest.mark.parametrize(

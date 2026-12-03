@@ -150,8 +150,8 @@ def county_filter_extent(
     key = (parent_layer, tuple(sorted(county_filter)))
     if key in _county_extent_cache:
         return _county_extent_cache[key]
-    # ponytail: crude bound, one 4-float entry per distinct (layer, counties) pair
-    if len(_county_extent_cache) >= 4096:
+    # ponytail: crude bound, one entry per distinct (layer, counties) pair
+    if len(_county_extent_cache) >= 1024:
         _county_extent_cache.clear()
     layer = assert_safe_ident(parent_layer)
     params = {"county_filter": list(county_filter)}

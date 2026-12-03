@@ -769,16 +769,18 @@ def create_document(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Document creation failed - no parent layer",
         )
+    # Same county zoom as GET /api/document (forks use this response directly).
+    # Read-only, so it runs before the commit: a failure here creates nothing.
+    extent = doc.extent
+    if doc.county_filter:
+        extent = (
+            county_filter_extent(session, doc.parent_layer, doc.county_filter) or extent
+        )
 
     session.commit()
 
     doc_dict = dict(doc._mapping)
-    if doc.county_filter:
-        # Same county zoom as GET /api/document (forks use this response directly).
-        doc_dict["extent"] = (
-            county_filter_extent(session, doc.parent_layer, doc.county_filter)
-            or doc.extent
-        )
+    doc_dict["extent"] = extent
     doc_dict["skipped_geo_ids"] = skipped_geo_ids
     doc_dict["zone_label_remapping"] = zone_label_remapping
     doc_dict["submission_id"] = draft_submission_id
