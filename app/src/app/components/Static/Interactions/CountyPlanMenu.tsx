@@ -1,53 +1,35 @@
 'use client';
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
 import {Button, DropdownMenu, Spinner, Text, TextField} from '@radix-ui/themes';
 import {ChevronDownIcon, MagnifyingGlassIcon} from '@radix-ui/react-icons';
 import {getCounties, CountyListItem} from '@/app/utils/api/apiHandlers/getCounties';
-import {getAvailableDistrictrMaps} from '@/app/utils/api/apiHandlers/getAvailableDistrictrMaps';
 import {DistrictrMap} from '@/app/utils/api/apiHandlers/types';
 import {useCreateMapDocument} from './CreateButton';
-import {CreatePlanCountyDialog} from './CreatePlanCountyDialog';
+import {CreatePlanCountyDialog, matchesCountySearch} from './CreatePlanCountyDialog';
 
 /**
  * "Draw a single county" menu for place pages. County plans are created
- * against the state's "custom" DistrictrMap (group 'custom',
- * num_districts_modifiable) so the number of districts is editable in the
- * editor. Clicking a county creates the plan directly; a top item opens the
- * multi-county dialog. Hidden when the state has no custom map.
+ * against the state's custom map (resolved server-side by the place page),
+ * whose district count is editable in the editor. Clicking a county creates
+ * the plan directly; a top item opens the multi-county dialog.
  */
-export const CountyPlanMenu: React.FC<{maps: Partial<DistrictrMap>[]}> = ({maps}) => {
+export const CountyPlanMenu: React.FC<{customMap: Partial<DistrictrMap>; statefp: string}> = ({
+  customMap,
+  statefp,
+}) => {
   const {createPlan, isCreating} = useCreateMapDocument(false);
   const [counties, setCounties] = useState<CountyListItem[] | null>(null);
-  const [customMap, setCustomMap] = useState<Partial<DistrictrMap> | null | undefined>(undefined);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const statefps = maps.find(view => view.statefps?.length)?.statefps;
-
-  useEffect(() => {
-    if (!statefps?.length) {
-      setCustomMap(null);
-      return;
-    }
-    getAvailableDistrictrMaps({group: 'custom'}).then(result => {
-      if (!result.ok) return setCustomMap(null);
-      setCustomMap(
-        result.response.find(m => m.statefps?.some(fp => statefps.includes(fp))) ?? null
-      );
-    });
-  }, [statefps?.join(',')]);
-
-  if (!customMap) return null;
 
   const loadCounties = () => {
-    if (counties || !statefps?.length) return;
-    getCounties(statefps)
+    if (counties) return;
+    getCounties([statefp])
       .then(setCounties)
       .catch(() => setCounties([]));
   };
 
-  const visibleCounties = (counties ?? []).filter(
-    c => !search || c.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const visibleCounties = (counties ?? []).filter(c => matchesCountySearch(c, search));
 
   return (
     <>
@@ -96,7 +78,7 @@ export const CountyPlanMenu: React.FC<{maps: Partial<DistrictrMap>[]}> = ({maps}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
       <CreatePlanCountyDialog
-        view={customMap}
+        counties={counties}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         createPlan={countyFilter => createPlan(customMap, countyFilter)}

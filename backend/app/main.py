@@ -120,6 +120,8 @@ from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.sql.functions import coalesce
 from app.utils import (
+    COUNTY_FILTER_WHERE_SQL,
+    county_filter_extent,
     get_gerrydb_numeric_cols,
     update_or_select_district_stats,
     district_stats_to_feature_collection,
@@ -384,7 +386,7 @@ def get_document_evaluation(
 
 
 @app.get("/api/counties")
-async def get_counties(statefps: Annotated[list[str], Query(min_length=1)]):
+def get_counties(statefps: Annotated[list[str], Query(min_length=1)]):
     """List counties ({geoid, name}) for the given 2-digit state FIPS codes."""
     names = COUNTY_CONTEXT.county_names_for_states(statefps)
     return [{"geoid": g, "name": n} for g, n in sorted(names.items())]
@@ -431,10 +433,17 @@ def create_document(
             num_communities = copied_document.num_communities
             community_metadata_list = copied_document.community_metadata_list
 
-    # County-scoped plans start at 2 districts regardless of the map's
-    # default; the count is editable in the editor.
-    if data.county_filter and copied_document is None:
-        num_districts = 2
+    if data.county_filter:
+        states = districtr_map.statefps or []
+        if states and any(fips[:2] not in states for fips in data.county_filter):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="county_filter may only list counties in this map's state(s)",
+            )
+        # County-scoped plans start at 2 districts regardless of the map's
+        # default; the count is editable in the editor on modifiable maps.
+        if copied_document is None and districtr_map.num_districts_modifiable:
+            num_districts = 2
 
     # "Make a copy" sends the source's labels and order; check them like
     # PUT /api/assignments does, since DocumentMetadata reads them leniently.
@@ -764,6 +773,12 @@ def create_document(
     session.commit()
 
     doc_dict = dict(doc._mapping)
+    if doc.county_filter:
+        # Same county zoom as GET /api/document (forks use this response directly).
+        doc_dict["extent"] = (
+            county_filter_extent(session, doc.parent_layer, doc.county_filter)
+            or doc.extent
+        )
     doc_dict["skipped_geo_ids"] = skipped_geo_ids
     doc_dict["zone_label_remapping"] = zone_label_remapping
     doc_dict["submission_id"] = draft_submission_id
@@ -1784,14 +1799,8 @@ def get_unassigned_geoids(
     # to know which parent units are shattered without joining on the parent/child edges.
     # When we shatter a unit, we populate all blocks in the document, so we always have those
     # fully listed.
-    # A county-filtered plan only owes completeness for its selected counties
-    # (county FIPS = first 5 chars of the bare path, after any "vtd:" prefix).
-    county_where = (
-        "WHERE LEFT(CASE WHEN path LIKE '%:%' "
-        "THEN SPLIT_PART(path, ':', 2) ELSE path END, 5) = ANY(:county_filter)"
-        if document.county_filter
-        else ""
-    )
+    # A county-filtered plan only owes completeness for its selected counties.
+    county_where = COUNTY_FILTER_WHERE_SQL if document.county_filter else ""
     stmt = text(
         f"""
         WITH possible_ids AS (

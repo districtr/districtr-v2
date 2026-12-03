@@ -1,33 +1,26 @@
 'use client';
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
 import {Box, Button, Checkbox, Dialog, Flex, Text, TextField} from '@radix-ui/themes';
 import {MagnifyingGlassIcon} from '@radix-ui/react-icons';
-import {getCounties, CountyListItem} from '@/app/utils/api/apiHandlers/getCounties';
-import {DistrictrMap} from '@/app/utils/api/apiHandlers/types';
+import {CountyListItem} from '@/app/utils/api/apiHandlers/getCounties';
+
+export const matchesCountySearch = (county: CountyListItem, search: string) =>
+  !search || county.name.toLowerCase().includes(search.toLowerCase());
 
 /**
- * Creation-time county picker: start a plan for the whole state, or limit it
- * to selected counties (persisted as the document's county_filter). The filter
- * is set once at creation — there is no editor UI to change it afterward.
+ * Multi-county picker opened from CountyPlanMenu: the chosen counties become
+ * the new plan's county_filter. The filter is set once at creation — there is
+ * no editor UI to change it afterward. Counties are loaded by the menu.
  */
 export const CreatePlanCountyDialog: React.FC<{
-  view: Partial<DistrictrMap>;
+  counties: CountyListItem[] | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  createPlan: (countyFilter?: string[]) => void;
+  createPlan: (countyFilter: string[]) => void;
   isCreating: boolean;
-}> = ({view, open, onOpenChange, createPlan, isCreating}) => {
-  const [counties, setCounties] = useState<CountyListItem[] | null>(null);
+}> = ({counties, open, onOpenChange, createPlan, isCreating}) => {
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState('');
-  const statefps = view.statefps;
-
-  useEffect(() => {
-    if (!open || counties || !statefps?.length) return;
-    getCounties(statefps)
-      .then(setCounties)
-      .catch(() => setCounties([]));
-  }, [open, counties, statefps]);
 
   const selectedSet = new Set(selected);
   const toggleCounty = (geoid: string) =>
@@ -35,16 +28,14 @@ export const CreatePlanCountyDialog: React.FC<{
       selectedSet.has(geoid) ? selected.filter(g => g !== geoid) : [...selected, geoid].sort()
     );
 
-  const visibleCounties = (counties ?? []).filter(
-    c => !search || c.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const visibleCounties = (counties ?? []).filter(c => matchesCountySearch(c, search));
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Content maxWidth="420px">
-        <Dialog.Title>Create {view.name}</Dialog.Title>
+        <Dialog.Title>Draw selected counties</Dialog.Title>
         <Dialog.Description size="2" color="gray">
-          Draw the whole state, or limit your plan to specific counties.
+          Limit your plan to the counties you choose.
         </Dialog.Description>
         <Flex direction="column" gap="2" mt="3">
           <TextField.Root
@@ -83,10 +74,7 @@ export const CreatePlanCountyDialog: React.FC<{
               )}
             </Flex>
           </Box>
-          <Flex gap="2" justify="end" mt="2">
-            <Button variant="soft" loading={isCreating} onClick={() => createPlan()}>
-              Whole state
-            </Button>
+          <Flex justify="end" mt="2">
             <Button
               disabled={!selected.length}
               loading={isCreating}

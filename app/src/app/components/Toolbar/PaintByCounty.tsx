@@ -19,7 +19,7 @@ import {HelpTip, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
 // county brush can never find any blocks under a "county" queried from that
 // layer there. Disabled outright rather than left to spansMultipleCounties(),
 // which has no way to see this mismatch.
-const CONNECTICUT_STATE_FIPS = '09';
+export const CONNECTICUT_STATE_FIPS = '09';
 
 /** Whether county painting can work on this map at all: LOCAL maps (flag
  * off), Connecticut (see above), and single-county maps can't. Exported for

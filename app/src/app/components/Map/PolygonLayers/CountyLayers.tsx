@@ -3,6 +3,7 @@ import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useMapStore} from '@/app/store/mapStore';
 import {useOverlayStore} from '@/app/store/overlayStore';
 import {useIsSingleCounty} from '@/app/hooks/useIsSingleCounty';
+import {CONNECTICUT_STATE_FIPS} from '@/app/components/Toolbar/PaintByCounty';
 import {GEODATA_URL} from '@/app/utils/api/constants';
 import {FilterSpecification} from 'maplibre-gl';
 import {useMemo} from 'react';
@@ -31,11 +32,16 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
   const countyMaskId =
     paintConstraint?.overlayId === COUNTY_SOURCE_ID ? paintConstraint.featureId : null;
   // Counties kept visible: an active county paint mask wins; otherwise the
-  // document's persisted county filter.
+  // document's persisted county filter. Connecticut's codes never match this
+  // layer's planning regions (see PaintByCounty), so its mask would dim the
+  // whole state — skip it there.
+  const documentMaskIds = documentCountyFilter?.filter(
+    fips => !fips.startsWith(CONNECTICUT_STATE_FIPS)
+  );
   const maskedCountyIds: string[] | null = countyMaskId
     ? [countyMaskId]
-    : documentCountyFilter?.length
-      ? documentCountyFilter
+    : documentMaskIds?.length
+      ? documentMaskIds
       : null;
 
   const countyFilter = useMemo(() => {
@@ -77,7 +83,9 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
             'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 6, 1.5, 9, 3, 18, 5],
           }}
           layout={{
-            visibility: mapOptions.showCountyBoundaries ? 'visible' : 'none',
+            // Single-county plans keep this source for the mask, but hide the
+            // toggle, so the line stays off there.
+            visibility: mapOptions.showCountyBoundaries && !isSingleCounty ? 'visible' : 'none',
           }}
           filter={countyFilter}
         />
@@ -137,7 +145,7 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
           paint={HIGHLIGHT_FILL_COLOR}
           filter={countyFilter}
         />
-        {/* Dim everything outside the active county paint mask.
+        {/* Dim everything outside the county paint mask or document filter.
             NOTE: must be direct children of <Source> (no fragment) so
             react-map-gl can inject the source prop. */}
         {maskedCountyIds && (

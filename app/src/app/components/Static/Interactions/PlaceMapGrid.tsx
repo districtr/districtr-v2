@@ -82,7 +82,11 @@ export const CardGrid: React.FC<{children: React.ReactNode}> = ({children}) => (
   </Grid>
 );
 
-export const PlaceMapGrid: React.FC<{maps: Partial<DistrictrMap>[]}> = ({maps}) => {
+export const PlaceMapGrid: React.FC<{
+  maps: Partial<DistrictrMap>[];
+  /** The state's custom map, for the "Draw a single county" menu. */
+  countyPlan?: {map: Partial<DistrictrMap>; statefp: string} | null;
+}> = ({maps, countyPlan}) => {
   const communityMaps = sanitizeCommunityMaps(maps);
 
   return (
@@ -97,7 +101,7 @@ export const PlaceMapGrid: React.FC<{maps: Partial<DistrictrMap>[]}> = ({maps}) 
               Start from a blank map and divide it into districts.
             </Text>
           </Flex>
-          <CountyPlanMenu maps={maps} />
+          {countyPlan && <CountyPlanMenu customMap={countyPlan.map} statefp={countyPlan.statefp} />}
         </Flex>
         <CardGrid>
           {maps.map((view, i) => (

@@ -15,7 +15,8 @@ import {setDraftSubmission} from '@/app/utils/draftSubmissions';
 /**
  * Creates a new map document from a DistrictrMap and routes to the editor.
  * Shared by CreateButton, PlaceMapGrid's cards, and CountyPlanMenu. The view
- * is passed per call so one hook instance can create plans for any view.
+ * and optional county filter are passed per call (CountyPlanMenu creates plans
+ * for many counties from one hook instance).
  */
 export const useCreateMapDocument = (
   isCommunity?: boolean,
@@ -69,7 +70,7 @@ export const useCreateMapDocument = (
     }
   };
 
-  return {createPlan, isCreating, shouldMakeCommunity};
+  return {createPlan, isCreating};
 };
 
 export const CreateButton: React.FC<{

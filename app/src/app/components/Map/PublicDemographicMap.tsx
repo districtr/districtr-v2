@@ -19,6 +19,7 @@ import {useMapRenderer} from '@/app/hooks/useMapRenderer';
 import {BlockDemographicLayers} from './PolygonLayers/BlockDemographicLayers';
 import {MAP_LAYER_ANCHOR_IDS} from '@/app/constants/map/layerIds';
 import {useLayerFilter} from '@/app/hooks/useLayerFilter';
+import {useCountyLayerFilter} from '@/app/hooks/useCountyFilter';
 import {BlockSource} from './GeoSources/BlockSource';
 import {RENDERER_TYPES} from '@constants/map/rendererType';
 
@@ -26,6 +27,7 @@ export const PublicDemographicMap: React.FC = () => {
   const mapDocument = useMapStore(state => state.mapDocument);
   const parentOutlineFilter = useLayerFilter(false);
   const childLayerFilter = useLayerFilter(true);
+  const countyLayerFilter = useCountyLayerFilter();
   const getStateMapRef = useMapStore(state => state.getMapRef);
   const synced = useRef<false | (() => void)>(false);
   const {mapRef, onLoad} = useMapRenderer(RENDERER_TYPES.DEMOGRAPHIC, true);
@@ -81,7 +83,7 @@ export const PublicDemographicMap: React.FC = () => {
         {!!mapDocument?.parent_layer && (
           <BlockDemographicLayers
             scope="PARENT"
-            layerFilter={['literal', true] as FilterSpecification}
+            layerFilter={countyLayerFilter ?? (['literal', true] as FilterSpecification)}
             outlineFilter={parentOutlineFilter}
             sourceLayerId={mapDocument.parent_layer}
           />

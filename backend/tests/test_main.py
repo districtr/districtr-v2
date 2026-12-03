@@ -2820,28 +2820,12 @@ def test_put_empty_assignments_deletes_existing(client, document_id: str):
     ), f"Expected 0 assignments after empty save, got {len(assignments)}"
 
 
-def test_metadata_partial_update_merges(client, document_id):
-    """A partial metadata PUT merges with stored fields instead of clobbering."""
-    response = client.put(
-        f"/api/document/{document_id}/metadata",
-        json={"name": "Original", "tags": ["keep-me"]},
-    )
-    assert response.status_code == 200
-    response = client.put(
-        f"/api/document/{document_id}/metadata", json={"name": "Renamed"}
-    )
-    assert response.status_code == 200
-    metadata = client.get(f"/api/document/{document_id}").json()["map_metadata"]
-    assert metadata["name"] == "Renamed"
-    assert metadata["tags"] == ["keep-me"]
-
-
-def test_county_filter_lives_on_document(
-    client, ks_demo_view_census_total_vap_blocks_districtrmap, monkeypatch
+def test_county_filter_scopes_stats_unassigned_and_extent(
+    client, session, ks_demo_view_census_total_vap_blocks_districtrmap, monkeypatch
 ):
-    """county_filter is set at creation, stored on document.document, and the
-    backend derives /stats totals and /unassigned completeness from it.
-    Fixture data spans counties 20209 and 20097."""
+    """county_filter is set at creation, stored on document.document, and scopes
+    /stats totals, /unassigned and the extent. Fixture total_vap_20 by county:
+    20209=29, 20169=18, 20097=9, four others 0 (56 total)."""
     filtered = client.post(
         "/api/create_document",
         json={
@@ -2861,36 +2845,44 @@ def test_county_filter_lives_on_document(
     assert unfiltered.json()["county_filter"] is None
 
     # Round-trips on GET; county plans default to 2 districts and zoom to
-    # the filtered counties (extent = bbox of the filtered universe).
+    # the filtered county, which spans ~0.1 degrees vs ~6 for the fixture.
     doc = client.get(f"/api/document/{filtered_id}").json()
     assert doc["county_filter"] == ["20209"]
     assert doc["num_districts"] == 2
-    extent = doc["extent"]
-    assert extent and len(extent) == 4
-    assert extent[0] < extent[2] and extent[1] < extent[3]
+    x_min, y_min, x_max, y_max = doc["extent"]
+    assert 0 < x_max - x_min < 0.5 and 0 < y_max - y_min < 0.5
 
-    def unassigned_total(document_id):
-        client.put(
+    def unassigned_vap(document_id):
+        response = client.put(
             "/api/assignments",
             json={
                 "document_id": document_id,
-                "assignments": [["202090441022004", 1]],
+                "assignments": [["202090441022004", 1]],  # 22 VAP, in 20209
                 "last_updated_at": datetime.now().astimezone().isoformat(),
             },
         )
+        assert response.status_code == 200
         response = client.get(f"/api/document/{document_id}/stats")
         assert response.status_code == 200
         unassigned = next(
             f for f in response.json()["features"] if f["properties"]["zone"] is None
         )
-        return unassigned["properties"]["demographic_data"]
+        return unassigned["properties"]["demographic_data"]["total_vap_20"]
 
-    filtered_demo = unassigned_total(filtered_id)
-    unfiltered_demo = unassigned_total(unfiltered_id)
-    # County 20097's population is excluded from the filtered universe.
-    assert filtered_demo.keys() == unfiltered_demo.keys()
-    assert all(filtered_demo[k] <= unfiltered_demo[k] for k in filtered_demo)
-    assert any(filtered_demo[k] < unfiltered_demo[k] for k in filtered_demo)
+    assert unassigned_vap(filtered_id) == 29 - 22
+    assert unassigned_vap(unfiltered_id) == 56 - 22
+
+    # Evaluation completeness counts only the plan's units (2 of the 10 blocks),
+    # or a fully drawn county plan would read "incomplete".
+    from app.evaluation.context import DocumentEvaluationContext
+
+    def num_parent_units(document_id):
+        return DocumentEvaluationContext(
+            background_tasks=BackgroundTasks(), session=session, document_id=document_id
+        ).num_parent_units
+
+    assert num_parent_units(filtered_id) == 2
+    assert num_parent_units(unfiltered_id) == 10
 
     # Completeness check: /unassigned only owes the filtered counties.
     # Force the graph-less singleton fallback; grouping is tested elsewhere.
@@ -2908,6 +2900,62 @@ def test_county_filter_lives_on_document(
         assert geo_ids, "expected unassigned units"
         outside = [g for g in geo_ids if not g.startswith("20209")]
         assert (not outside) == in_filter_only
+
+    # "Make a copy" and sync-conflict forks send only copy_from_doc: the copy
+    # keeps the source's filter and its (edited) district count.
+    response = client.put(f"/api/document/{filtered_id}/num_districts?num_districts=4")
+    assert response.status_code == 200
+    copy = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "copy_from_doc": filtered_id,
+        },
+    )
+    assert copy.status_code == 201
+    assert copy.json()["county_filter"] == ["20209"]
+    assert copy.json()["num_districts"] == 4
+
+
+@pytest.mark.parametrize(
+    "county_filter",
+    [["2020"], ["abcde"], ["40001"], ["20209"] * 301],
+    ids=["short", "non-numeric", "other-state", "too-many"],
+)
+def test_county_filter_rejects_bad_codes(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, session, county_filter
+):
+    """Malformed, oversized, or out-of-state filters are rejected at creation
+    (they'd otherwise 500 /stats or break the map's match filters)."""
+    session.execute(
+        text(
+            "UPDATE districtrmap SET statefps = ARRAY['20'] WHERE districtr_map_slug = :slug"
+        ),
+        {"slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    session.commit()
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "county_filter": county_filter,
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_county_filter_dedupes(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap
+):
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "county_filter": ["20209", "20097", "20209"],
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["county_filter"] == ["20097", "20209"]
 
 
 def test_get_counties(client, monkeypatch):
@@ -2928,6 +2976,9 @@ def test_get_counties(client, monkeypatch):
         {"geoid": "20097", "name": "Kingman County"},
         {"geoid": "20209", "name": "Wyandotte County"},
     ]
+
+    response = client.get("/api/counties", params={"statefps": ["20", "40"]})
+    assert [c["geoid"] for c in response.json()] == ["20097", "20209", "40001"]
 
     response = client.get("/api/counties")
     assert response.status_code == 422

@@ -1,10 +1,11 @@
 import {useMemo} from 'react';
-import {ExpressionSpecification, FilterSpecification} from 'maplibre-gl';
+import {ExpressionSpecification} from 'maplibre-gl';
 import {useMapStore} from '../store/mapStore';
 
 /**
  * County FIPS of a block feature: the 5 chars after any `<type>:` prefix of
  * its `path` (e.g. `vtd:48001000001` and `480010000011000` both → `48001`).
+ * Same rule as countyFipsOfPath (utils/map/countyFips.ts).
  */
 const PATH_COUNTY_FIPS: ExpressionSpecification = [
   'let',
@@ -29,9 +30,3 @@ export const useCountyLayerFilter = (): ExpressionSpecification | null => {
     return ['match', PATH_COUNTY_FIPS, countyFilter, true, false] as ExpressionSpecification;
   }, [countyFilter]);
 };
-
-export const combineWithCountyFilter = (
-  filter: FilterSpecification,
-  countyFilter: ExpressionSpecification | null
-): FilterSpecification =>
-  countyFilter ? (['all', countyFilter, filter] as FilterSpecification) : filter;

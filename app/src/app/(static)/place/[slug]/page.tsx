@@ -3,6 +3,7 @@ import StreamRenderer from '@/app/components/RichTextRenderer/StreamRenderer';
 import {ContentSection} from '@/app/components/Static/ContentSection';
 import {PlaceMapGrid} from '@/app/components/Static/Interactions/PlaceMapGrid';
 import {getAvailableDistrictrMaps} from '@/app/utils/api/apiHandlers/getAvailableDistrictrMaps';
+import {customMapForState} from '@/app/utils/api/customMapForState';
 import {getCMSContent} from '@/app/utils/api/cmsContent';
 import {Flex, Heading} from '@radix-ui/themes';
 import {cookies} from 'next/headers';
@@ -20,10 +21,11 @@ export async function generateMetadata({params}: {params: Promise<{slug: string}
 export default async function Page({params}: {params: Promise<{slug: string}>}) {
   const [{slug}, userCookies] = await Promise.all([params, cookies()]);
   const language = userCookies.get('language')?.value ?? 'en';
-  const [cmsData, maps] = await Promise.all([
+  const [cmsData, maps, customMaps] = await Promise.all([
     getCMSContent('places', slug, language),
     getAvailableDistrictrMaps({}),
-  ]).catch(() => [null, null]);
+    getAvailableDistrictrMaps({group: 'custom'}).catch(() => null),
+  ]).catch(() => [null, null, null]);
 
   if (!cmsData?.content || !maps) {
     return (
@@ -39,6 +41,11 @@ export default async function Page({params}: {params: Promise<{slug: string}>}) 
         .map(slug => maps.response.find(m => m.districtr_map_slug === slug))
         .filter((m): m is NonNullable<typeof m> => m !== undefined)
     : null;
+  // County plans: only on single-state places, against that state's custom map.
+  const placeStates = new Set(availableMaps?.flatMap(m => m.statefps ?? []));
+  const placeState = placeStates.size === 1 ? [...placeStates][0] : null;
+  const countyPlanMap =
+    placeState && customMaps?.ok ? customMapForState(placeState, customMaps.response) : null;
 
   return (
     <Flex direction="column" width="100%" pt="4">
@@ -50,7 +57,14 @@ export default async function Page({params}: {params: Promise<{slug: string}>}) 
         availableLanguages={cmsData.available_languages}
       />
       <ContentSection title="Draw a plan from scratch">
-        {Boolean(availableMaps?.length) && <PlaceMapGrid maps={availableMaps!} />}
+        {Boolean(availableMaps?.length) && (
+          <PlaceMapGrid
+            maps={availableMaps!}
+            countyPlan={
+              countyPlanMap && placeState ? {map: countyPlanMap, statefp: placeState} : null
+            }
+          />
+        )}
       </ContentSection>
 
       <StreamRenderer body={cmsData.content.body} className="my-4" />

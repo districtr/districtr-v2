@@ -22,7 +22,6 @@ from app.district_notes.models import (
     DistrictNote,
 )
 from sqlalchemy.sql.functions import coalesce
-from sqlalchemy import text
 from sqlalchemy.exc import NoResultFound
 from app.core.db import get_session
 import logging
@@ -88,33 +87,6 @@ def get_protected_document(
         raise HTTPException(status_code=500, detail="Error loading document")
 
     return document
-
-
-def county_filter_extent(
-    session: Session, parent_layer: str, county_filter: list[str]
-) -> list[float] | None:
-    """Lon/lat bbox of a plan's selected counties (county FIPS = first 5 chars
-    of the bare path). Lets the frontend zoom to the filtered area instead of
-    the whole state."""
-    row = session.execute(
-        text(
-            f"""
-            WITH ext AS (
-                SELECT ST_Extent(geometry) AS b, MIN(ST_SRID(geometry)) AS srid
-                FROM gerrydb.{parent_layer}
-                WHERE LEFT(CASE WHEN path LIKE '%:%'
-                    THEN SPLIT_PART(path, ':', 2) ELSE path END, 5) = ANY(:county_filter)
-            )
-            SELECT ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g)
-            FROM (
-                SELECT ST_Transform(ST_SetSRID(b::geometry, srid), 4326) AS g
-                FROM ext WHERE b IS NOT NULL
-            ) t
-            """
-        ),
-        {"county_filter": county_filter},
-    ).first()
-    return [float(v) for v in row] if row else None
 
 
 def get_document_public(
@@ -249,6 +221,9 @@ def get_document_public(
     # County-filtered plans zoom to the filtered area, not the whole state.
     extent = result.extent
     if result.county_filter and result.parent_layer:
+        # Function-level: app.utils imports this module (via thumbnails).
+        from app.utils import county_filter_extent
+
         extent = (
             county_filter_extent(session, result.parent_layer, result.county_filter)
             or extent

@@ -6,6 +6,7 @@ import {formatErrorDetail} from './factory';
 import {idb} from '@/app/utils/idb/idb';
 import {type MapType} from '@constants/document/types';
 import {FIPS_TO_ABBR, FIPS_TO_NAME} from '@constants/meta/usStates';
+import {customMapForState} from './customMapForState';
 
 const MAX_ROWS = 914_231;
 // Generous on purpose: a max-row two-column CSV is ~25 MB, and MAX_ROWS is the real guard.
@@ -87,22 +88,6 @@ const partitionRows = (rows: string[][]): PartitionResult => {
   return {assignments, skippedGeoIds, stateFipsSet};
 };
 
-// CSV imports target the state's custom (modifiable-district) map by naming
-// convention: every deployed environment must have a visible custom module
-// for the importer to work. There is no fallback to fixed-district maps —
-// their locked num_districts silently clamps uploaded plans. The v1 slug is
-// accepted while environments that predate the v2 catalog remain in service.
-const inferMapForCsv = (fips: string, availableMaps: DistrictrMap[]): DistrictrMap | null => {
-  const abbr = FIPS_TO_ABBR[fips];
-  if (!abbr) return null;
-  const lower = abbr.toLowerCase();
-  return (
-    availableMaps.find(m => m.districtr_map_slug === `${lower}_custom_districts_v2`) ??
-    availableMaps.find(m => m.districtr_map_slug === `${lower}_custom_districts`) ??
-    null
-  );
-};
-
 const parseCsv = (file: File) =>
   new Promise<string[][]>((resolve, reject) =>
     Papa.parse<string[]>(file, {
@@ -163,7 +148,7 @@ export const processFile = async ({
   }
 
   const fips = [...stateFipsSet][0];
-  const districtrMap = inferMapForCsv(fips, availableMaps);
+  const districtrMap = customMapForState(fips, availableMaps);
   if (!districtrMap) {
     const stateName = FIPS_TO_NAME[fips] ?? `FIPS ${fips}`;
     throw new Error(`No custom districts map available for ${stateName}`);
