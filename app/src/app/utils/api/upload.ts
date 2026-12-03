@@ -2,6 +2,7 @@ import Papa from 'papaparse';
 import {DistrictrMap} from '@/app/utils/api/apiHandlers/types';
 import {uploadAssignments} from './apiHandlers/uploadAssignments';
 import {getDocument} from './apiHandlers/getDocument';
+import {chooseImportMap} from './chooseImportMap';
 import {formatErrorDetail} from './factory';
 import {idb} from '@/app/utils/idb/idb';
 import {type MapType} from '@constants/document/types';
@@ -87,22 +88,6 @@ const partitionRows = (rows: string[][]): PartitionResult => {
   return {assignments, skippedGeoIds, stateFipsSet};
 };
 
-// CSV imports target the state's custom (modifiable-district) map by naming
-// convention: every deployed environment must have a visible custom module
-// for the importer to work. There is no fallback to fixed-district maps —
-// their locked num_districts silently clamps uploaded plans. The v1 slug is
-// accepted while environments that predate the v2 catalog remain in service.
-const inferMapForCsv = (fips: string, availableMaps: DistrictrMap[]): DistrictrMap | null => {
-  const abbr = FIPS_TO_ABBR[fips];
-  if (!abbr) return null;
-  const lower = abbr.toLowerCase();
-  return (
-    availableMaps.find(m => m.districtr_map_slug === `${lower}_custom_districts_v2`) ??
-    availableMaps.find(m => m.districtr_map_slug === `${lower}_custom_districts`) ??
-    null
-  );
-};
-
 const parseCsv = (file: File) =>
   new Promise<string[][]>((resolve, reject) =>
     Papa.parse<string[]>(file, {
@@ -116,10 +101,11 @@ const parseCsv = (file: File) =>
 export const processFile = async ({
   file,
   availableMaps,
-  documentMapType = 'default',
+  documentMapType,
 }: {
   file: File;
   availableMaps: DistrictrMap[];
+  /** Left unset, the backend gives the document the chosen module's own map type. */
   documentMapType?: MapType;
 }): Promise<MapLink> => {
   if (file.size > MAX_FILE_SIZE) {
@@ -163,7 +149,11 @@ export const processFile = async ({
   }
 
   const fips = [...stateFipsSet][0];
-  const districtrMap = inferMapForCsv(fips, availableMaps);
+  const districtrMap = chooseImportMap({
+    blockIds: assignments.map(([id]) => id),
+    stateFips: fips,
+    availableMaps,
+  });
   if (!districtrMap) {
     const stateName = FIPS_TO_NAME[fips] ?? `FIPS ${fips}`;
     throw new Error(`No custom districts map available for ${stateName}`);
