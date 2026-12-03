@@ -1,5 +1,5 @@
 'use client';
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Button, DropdownMenu, Flex, Text, Tooltip} from '@radix-ui/themes';
 import {
   CheckCircledIcon,
@@ -9,6 +9,7 @@ import {
 } from '@radix-ui/react-icons';
 import {queryOptions, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useMapStore} from '@store/mapStore';
+import {useAssignmentsStore, type ZoneAssignmentsMap} from '@store/assignmentsStore';
 import {useMapSaveStatus} from '@/app/hooks/useMapSaveStatus';
 import {contiguityQueryKey, getContiguity} from '@utils/api/apiHandlers/getContiguity';
 import {getZoneConnectedComponentBBoxes} from '@utils/api/apiHandlers/getZoneConnectedComponentBBoxes';
@@ -17,6 +18,22 @@ import {zoomToBounds} from '@utils/map/fitBounds';
 import {ACCESS_STATES} from '@constants/document/state';
 import {getFeatureBounds} from '../MapValidation/ZoomToFeature';
 import {HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
+
+/** Districts whose units differ between two assignment maps. */
+export const changedZones = (before: ZoneAssignmentsMap, after: ZoneAssignmentsMap) => {
+  const zones = new Set<number>();
+  if (before === after) return zones;
+  after.forEach((zone, geoid) => {
+    const was = before.get(geoid) ?? null;
+    if (was === zone) return;
+    if (zone !== null) zones.add(zone);
+    if (was !== null) zones.add(was);
+  });
+  before.forEach((was, geoid) => {
+    if (was !== null && !after.has(geoid)) zones.add(was);
+  });
+  return zones;
+};
 
 const pieceName = (index: number) => (index === 0 ? 'Largest piece' : `Piece ${index + 1}`);
 
@@ -49,12 +66,16 @@ const piecesQuery = (mapDocument: DocumentObject | null, zone: number) =>
  *
  * Contiguity shares one cache entry (contiguityQueryKey) with the validation
  * panel and the draft-status helper. The key turns over with the document's
- * updated_at, so the check runs once per save; between saves the verdicts are
- * marked stale rather than refetched.
+ * updated_at, so the check runs once per save; between saves the verdicts of
+ * districts edited since are marked stale rather than refetched.
  */
 export const useDistrictContiguity = (enabled: boolean) => {
   const mapDocument = useMapStore(state => state.mapDocument);
-  const {data: contiguity, isFetching} = useQuery({
+  const {
+    data: contiguity,
+    isFetching,
+    isPlaceholderData,
+  } = useQuery({
     queryKey: contiguityQueryKey(mapDocument),
     queryFn: () => getContiguity(mapDocument),
     // The endpoint resolves by public_id. staleTime Infinity (as in
@@ -71,7 +92,29 @@ export const useDistrictContiguity = (enabled: boolean) => {
   // a viewer's map can't be out of date with itself.
   const {isOutdated, save} = useMapSaveStatus();
   const isReadOnly = useMapStore(state => state.mapStatus?.access) === ACCESS_STATES.READ;
-  const stale = isOutdated && !isReadOnly;
+
+  // Only districts whose units changed since the verdicts were checked go stale.
+  // In memory while in sync is what the server has for that save.
+  const zoneAssignments = useAssignmentsStore(state => state.zoneAssignments);
+  const synced = useRef<{updatedAt?: string; assignments?: ZoneAssignmentsMap}>({});
+  if (!isOutdated)
+    synced.current = {updatedAt: mapDocument?.updated_at, assignments: zoneAssignments};
+  // What the shown verdicts were checked against; kept through a recheck's
+  // placeholder. Unknown if this tab never held that save in sync (loaded with
+  // unsaved edits), and then every district goes stale on any edit.
+  const checked = useRef<ZoneAssignmentsMap>();
+  if (contiguity && !isPlaceholderData) {
+    checked.current =
+      synced.current.updatedAt === mapDocument?.updated_at ? synced.current.assignments : undefined;
+  }
+  const baseline = checked.current;
+  // ponytail: O(units) diff per edit, as ingestAccumulatedAssignments' own Map copy.
+  const changed = useMemo(
+    () => (enabled && baseline ? changedZones(baseline, zoneAssignments) : null),
+    [enabled, baseline, zoneAssignments]
+  );
+  const isStale = (zone: number) => !isReadOnly && (changed ? changed.has(zone) : isOutdated);
+  const anyStale = !isReadOnly && (changed ? changed.size > 0 : isOutdated);
 
   // Zoom to one piece of a non-contiguous district (see PieceMenu).
   const queryClient = useQueryClient();
@@ -94,7 +137,8 @@ export const useDistrictContiguity = (enabled: boolean) => {
   return {
     components,
     isFetching,
-    stale,
+    isStale,
+    anyStale,
     save,
     error: contiguity?.ok === false ? contiguity.error.detail : null,
     zoomToPiece,
@@ -113,22 +157,23 @@ const TRUNCATE: React.CSSProperties = {
 };
 
 /** A row's verdict, in the bar's place: an icon and text, so it doesn't rest
- * on color alone. Grey with a question mark while unsaved edits make it stale,
- * dimmed while a post-save recheck is in flight. A non-contiguous district's
- * verdict opens the list of its pieces. */
+ * on color alone. Grey with a question mark while the district has edits the
+ * verdict predates, dimmed while their post-save recheck is in flight. A
+ * non-contiguous district's verdict opens the list of its pieces. */
 export const ContiguityCell: React.FC<{
   zone: number;
   label: string;
   contiguity: DistrictContiguity;
-}> = ({zone, label, contiguity: {components, isFetching, stale, zoomToPiece}}) => {
+}> = ({zone, label, contiguity: {components, isFetching, isStale, zoomToPiece}}) => {
   const pieces = components?.[zone];
+  const stale = isStale(zone);
   return (
     // Clipped, not spilled: the cell is as narrow as the bar it replaces.
     <Flex
       align="center"
       gap="2"
       minWidth="0"
-      style={{opacity: isFetching ? 0.5 : 1, overflowX: 'clip'}}
+      style={{opacity: isFetching && stale ? 0.5 : 1, overflowX: 'clip'}}
     >
       {pieces === undefined ? (
         <Text size="2" color="gray">
@@ -243,12 +288,12 @@ const PieceMenu: React.FC<{
 
 /** Under the rows: why the verdicts are stale, or why there are none. */
 export const ContiguityNotes: React.FC<{contiguity: DistrictContiguity}> = ({
-  contiguity: {stale, save, error},
+  contiguity: {anyStale, save, error},
 }) => (
   <>
-    {stale && (
+    {anyStale && (
       <Text size="1" color="gray" mx="2" mt="1">
-        Contiguity is from the last save; newer edits aren&apos;t checked yet.{' '}
+        Grey verdicts are from the last save; districts edited since aren&apos;t checked yet.{' '}
         {/* The topbar cloud button's save. */}
         <button
           type="button"
