@@ -181,6 +181,13 @@ class DistrictrMap(TimeStampMixin, SQLModel, table=True):
         )
     )
     extent: list[float] | None = Field(sa_column=Column(ARRAY(Float), nullable=True))
+    # Census block-ID prefixes covering the module: a block can belong to the
+    # module only if its ID starts with one of them (the list may admit blocks
+    # outside it). At most 16 entries; NULL means not computed. Set by
+    # app.geoid_prefixes.main.set_extent_geoid_prefixes.
+    extent_geoid_prefixes: list[str] | None = Field(
+        sa_column=Column(ARRAY(String), nullable=True)
+    )
     # schema? will need to contrain the schema
     # where does this go?
     # when you create the view, pull the columns that you need
