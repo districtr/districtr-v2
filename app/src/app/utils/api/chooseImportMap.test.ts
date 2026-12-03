@@ -36,9 +36,9 @@ describe('chooseImportMap', () => {
   test('with no lists the slug rule decides', () => {
     const ids = ['470370001001001'];
     const other = map('tn_other_workshop');
-    expect(choose(ids, [other, map('tn_custom_districts'), map('tn_custom_districts_v2', [])])).toBe(
-      'tn_custom_districts_v2'
-    );
+    expect(
+      choose(ids, [other, map('tn_custom_districts'), map('tn_custom_districts_v2', [])])
+    ).toBe('tn_custom_districts_v2');
     expect(choose(ids, [other, map('tn_custom_districts', null)])).toBe('tn_custom_districts');
     expect(choose(ids, [other])).toBeUndefined();
   });

@@ -19,8 +19,7 @@ const slugRank = (slug: string, slugs: string[]): number => {
   return i === -1 ? slugs.length : i;
 };
 
-const shortestPrefix = (prefixes: string[]): number =>
-  Math.min(...prefixes.map(p => p.length));
+const shortestPrefix = (prefixes: string[]): number => Math.min(...prefixes.map(p => p.length));
 
 const fits = (blockIds: string[], prefixes: string[]): boolean =>
   blockIds.every(id => prefixes.some(p => id.startsWith(p)));
