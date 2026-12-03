@@ -221,6 +221,47 @@ def test_add_gerrydb_columns_refuses_existing_columns(engine, tmp_path, target_t
     assert _table_rows(engine) == first
 
 
+def test_add_gerrydb_columns_overwrite_replaces_existing_values(
+    engine, tmp_path, target_table
+):
+    before = _table_rows(engine)
+    gpkg = _write_gpkg(tmp_path, "source", SOURCE_ROWS)
+
+    result = _add_columns(
+        "--columns", "pres_20_dem,pres_24_dem", "--overwrite", gpkg=gpkg
+    )
+
+    assert result.returncode == 0, result.stderr
+    after = _table_rows(engine)
+    for source in SOURCE_ROWS:
+        row = after[source["path"]]
+        assert row["pres_20_dem"] == source["pres_20_dem"]
+        assert row["pres_24_dem"] == source["pres_24_dem"]
+        assert row["total_pop_20"] == before[source["path"]]["total_pop_20"]
+
+
+def test_add_gerrydb_columns_overwrite_refuses_type_mismatch(
+    engine, tmp_path, target_table
+):
+    """Postgres would round the GeoPackage's floats into the integer column."""
+    columns_before = _table_columns(engine)
+    rows_before = _table_rows(engine)
+    gpkg = _write_gpkg(
+        tmp_path,
+        "source",
+        [{**row, "pres_20_dem": row["pres_20_dem"] + 0.5} for row in SOURCE_ROWS],
+    )
+
+    result = _add_columns(
+        "--columns", "pres_20_dem,pres_24_dem", "--overwrite", gpkg=gpkg
+    )
+
+    assert result.returncode != 0
+    assert "Column types differ" in result.stderr, result.stderr
+    assert _table_columns(engine) == columns_before
+    assert _table_rows(engine) == rows_before
+
+
 def test_add_gerrydb_columns_fills_all_null_column(engine, tmp_path, target_table):
     with engine.begin() as conn:
         conn.execute(

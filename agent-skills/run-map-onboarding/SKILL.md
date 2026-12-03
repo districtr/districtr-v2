@@ -92,22 +92,22 @@ docker-compose exec backend python cli.py create-districtr-map \
 
 ## Adding columns to an onboarded layer
 
-For new data on a state that is already onboarded, such as a new election. Existing values are never changed: every named column must be new, or hold only NULLs left by an interrupted run. Name an election's columns `<office>_<yy>_dem` and `<office>_<yy>_rep`, lowercase; the frontend shows only elections listed in `ALL_VOTER_COLUMN_GROUPINGS` (`app/src/app/utils/api/summaryStats.ts`). Steps 3–5 run in each environment's backend container (on AWS, ECS exec into service `backend` of cluster `districtr-<env>`): dev first, then prod after a manual RDS snapshot.
+For new data on a state that is already onboarded, such as a new election, or corrected values for columns it already has. By default existing values are never changed: every named column must be new, or hold only NULLs left by an interrupted run. With `--overwrite` on steps 1 and 3, a named column that already holds data gets the new values instead. Name an election's columns `<office>_<yy>_dem` and `<office>_<yy>_rep`, lowercase; the frontend shows only elections listed in `ALL_VOTER_COLUMN_GROUPINGS` (`app/src/app/utils/api/summaryStats.ts`). Steps 3–5 run in each environment's backend container (on AWS, ECS exec into service `backend` of cluster `districtr-<env>`): dev first, then prod after a manual RDS snapshot.
 
-1. **Merge the CSV into the GeoPackages** (pipelines). Block values join on the CSV's `geoid20`, and every block needs a numeric value; each parent's values are the sums of its blocks, with membership read from the map's graph npz. Writes copies of both files to `--out-dir`; the inputs are untouched.
+1. **Merge the CSV into the GeoPackages** (pipelines). Block values join on the CSV's `geoid20`, and every block needs a numeric value; each parent's values are the sums of its blocks, with membership read from the map's graph npz. Writes copies of both files to `--out-dir`; the inputs are untouched. With `--overwrite`, an existing column keeps its declared type, and an integer column refuses values with fractions.
 
    ```bash
    docker-compose exec pipelines python cli.py transforms add-block-columns \
      -b <block.gpkg> -p <parent.gpkg> --csv <blocks.csv> \
-     --graph <graphs/view.npz> --columns <c1,c2> --out-dir <dir>
+     --graph <graphs/view.npz> --columns <c1,c2> --out-dir <dir> [--overwrite]
    ```
 
 2. **Replace the GeoPackages in the bucket's `gerrydb/` prefix** with the two copies, after backing up the originals. The backend reads them only when a command runs.
-3. **Fill both tables**, parent and child. The table is the GeoPackage's file name. The command refuses a GeoPackage whose paths don't match the table's exactly.
+3. **Fill both tables**, parent and child. The table is the GeoPackage's file name. The command refuses a GeoPackage whose paths don't match the table's exactly. With `--overwrite`, it also refuses an existing column whose type in the table differs from its type in the GeoPackage, because Postgres would round the values without an error.
 
    ```bash
    docker-compose exec backend python cli.py add-gerrydb-columns \
-     --gpkg <s3://…/gerrydb/table.gpkg> --columns <c1,c2>
+     --gpkg <s3://…/gerrydb/table.gpkg> --columns <c1,c2> [--overwrite]
    ```
 
 4. **Rebuild the shatterable view.** It is built under a temporary name and swapped in; the swap waits up to 10 s for current readers, so run it off-peak.
@@ -126,9 +126,9 @@ For new data on a state that is already onboarded, such as a new election. Exist
 
 6. **Rebuild and upload the view's parquet**, which feeds the frontend's demography table (`tabular build-parquet --parent-layer … --child-layer … -o <view>.parquet -f --upload`), then invalidate `/tabular/<view>.parquet*` on the CDN, which caches parquets for a year. Pages loaded after the invalidation read the new file, because the frontend tags the parquet url with the file's `Last-Modified` time; open tabs need a reload. Do this last: the CDN serves the parquet to every environment reading the bucket, so upload it only once every environment's database has the columns.
 
-No backend restart is needed: county data for the splits and Eguia metrics reloads itself when an evaluation asks for a new election. A correction to the values of an existing column shows in those metrics only after a restart.
+New columns need no backend restart: county data for the splits and Eguia metrics reloads itself when an evaluation asks for a new election. After `--overwrite`, restart the backend between steps 4 and 5: its processes keep the old county data in memory until then, and an evaluation computed before the restart would be cached with the old values.
 
-**Verify**: a document created before the change shows the new columns in its district stats and its evaluation metrics.
+**Verify**: a document created before the change shows the new columns, or the corrected values, in its district stats and its evaluation metrics.
 
 ## Batch onboarding
 

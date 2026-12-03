@@ -3,7 +3,8 @@
 Block values are joined on the block path; parent values are the sums of each
 parent's blocks, with block-to-parent membership read from the map's graph. Both
 GeoPackages are copied and edited in place at the SQL level, so every other
-layer, column and geometry stays byte-identical.
+layer, column and geometry stays byte-identical. A column a layer already has
+is refused, or with `overwrite` gets the new values in place.
 """
 
 import logging
@@ -38,6 +39,11 @@ _GPKG_TRIGGER_FUNCTIONS = {
     "ST_MaxY": 1,
 }
 
+# Declared GeoPackage column types an overwrite can write to: the 64-bit floats
+# and the 32- and 64-bit integers, which are also the types the backend loads.
+_FLOAT_TYPES = {"REAL", "DOUBLE"}
+_INTEGER_TYPES = {"INTEGER", "INT", "MEDIUMINT"}
+
 
 def _resolve_local(gpkg: str) -> Path:
     url = urlparse(gpkg)
@@ -65,18 +71,41 @@ def _parent_map(graph: str) -> pd.Series:
     )
 
 
-def _write_columns(gpkg: Path, layer: str, values: pd.DataFrame) -> None:
+def _write_columns(
+    gpkg: Path, layer: str, values: pd.DataFrame, overwrite: bool
+) -> None:
+    """Write `values` into the layer, adding each column the layer lacks as REAL.
+
+    A column the layer already has is refused unless `overwrite`, and then
+    keeps its declared type: an integer column takes only whole numbers, since
+    SQLite would store a fraction in it as a float that readers truncate.
+    """
     columns = [c for c in values.columns if c != "path"]
     conn = sqlite3.connect(gpkg)
     try:
         for name, n_args in _GPKG_TRIGGER_FUNCTIONS.items():
             conn.create_function(name, n_args, lambda *_: None)
-        existing = {row[1] for row in conn.execute(f'PRAGMA table_info("{layer}")')}
-        clash = [c for c in columns if c in existing]
-        if clash:
+        declared = {
+            row[1]: row[2].upper()
+            for row in conn.execute(f'PRAGMA table_info("{layer}")')
+        }
+        clash = [c for c in columns if c in declared]
+        if clash and not overwrite:
             raise ValueError(f"{layer} already has columns {clash}")
+        unfit = {
+            c: declared[c]
+            for c in clash
+            if declared[c] not in _FLOAT_TYPES
+            and not (declared[c] in _INTEGER_TYPES and (values[c] % 1 == 0).all())
+        }
+        if unfit:
+            raise ValueError(
+                f"New values do not fit the types of {layer}'s columns: {unfit}"
+            )
         with conn:
             for c in columns:
+                if c in declared:
+                    continue
                 conn.execute(f'ALTER TABLE "{layer}" ADD COLUMN "{c}" REAL')
             conn.execute(
                 "CREATE TEMP TABLE new_values (path TEXT PRIMARY KEY, "
@@ -104,8 +133,12 @@ def add_block_columns(
     columns: list[str],
     id_column: str = "geoid20",
     out_dir: Path | None = None,
+    overwrite: bool = False,
 ) -> tuple[Path, Path]:
     """Write copies of both GeoPackages with the CSV's columns added.
+
+    A named column that a layer already has is refused; with `overwrite` its
+    values are replaced, unless they don't fit the column's declared type.
 
     `graph` is the map's graph npz (local path or s3 URI), the source of which
     parent each block belongs to. Refuses to write anything if the CSV and the
@@ -168,10 +201,10 @@ def add_block_columns(
     blocks_out, parent_out = out_dir / blocks_src.name, out_dir / parent_src.name
     shutil.copyfile(blocks_src, blocks_out)
     shutil.copyfile(parent_src, parent_out)
-    _write_columns(blocks_out, blocks_layer, csv)
-    _write_columns(parent_out, parent_layer, parent_values)
+    _write_columns(blocks_out, blocks_layer, csv, overwrite)
+    _write_columns(parent_out, parent_layer, parent_values, overwrite)
     LOGGER.info(
-        "Added %s to %s (%d blocks) and %s (%d parents)",
+        "Wrote %s to %s (%d blocks) and %s (%d parents)",
         columns,
         blocks_out,
         len(csv),

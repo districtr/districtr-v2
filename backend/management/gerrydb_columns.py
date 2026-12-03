@@ -8,8 +8,8 @@ The three steps run in this order for each layer pair of a shatterable view:
    maps that read any of them recompute their cached stats and evaluations on
    next read.
 
-Values already in a GerryDB table never change: every added column must be new
-to the table.
+Values already in a GerryDB table change only when `add_gerrydb_columns` runs
+with `overwrite`; otherwise every named column must be new to the table.
 """
 
 import logging
@@ -123,18 +123,22 @@ def add_gerrydb_columns(
     session: Session,
     gpkg: str,
     columns: list[str],
+    overwrite: bool = False,
 ) -> AddColumnsResult:
     """Add GeoPackage columns to an existing `gerrydb.<table>`, matched on `path`.
 
     The table and the GeoPackage layer are both the GeoPackage's file name
     (`<table>.gpkg`). Only `path` and the named numeric columns are read. A
     named column must be missing from the table or hold only NULLs, so a run
-    interrupted before its fill committed can simply be re-run. Missing columns
-    are committed first; then one transaction copies the values into a
-    temporary table and fills every named column with `UPDATE ... FROM` it.
-    The fill fails unless every table row and every GeoPackage row match on
-    `path`. If the fill fails, the columns this run added are dropped again.
-    The caller commits the fill.
+    interrupted before its fill committed can simply be re-run. With
+    `overwrite`, a named column may also hold data, which the fill replaces;
+    every named column the table already has must then have the same type in
+    the table as in the GeoPackage. Missing columns are committed first; then
+    one transaction copies the values into a temporary table and fills every
+    named column with `UPDATE ... FROM` it. The fill fails unless every table
+    row and every GeoPackage row match on `path`. If the fill fails, the
+    columns this run added are dropped again and replaced values are rolled
+    back. The caller commits the fill.
     """
     table = assert_safe_ident(Path(urlparse(gpkg).path).stem)
     invalid = [c for c in columns if not _NEW_COLUMN_RE.match(c)]
@@ -150,7 +154,20 @@ def add_gerrydb_columns(
         raise ValueError(f"{GERRY_DB_SCHEMA}.{table} is not an existing table")
     table_types = _column_types(session, table)
     existing = [c for c in columns if c in table_types]
-    if existing:
+    if overwrite:
+        # Postgres casts between numeric types on assignment without an error,
+        # so a float written to an integer column would be rounded.
+        mismatched = {
+            c: (table_types[c], sql_types[c])
+            for c in existing
+            if table_types[c] != sql_types[c]
+        }
+        if mismatched:
+            raise ValueError(
+                f"Column types differ between {GERRY_DB_SCHEMA}.{table} and the "
+                f"GeoPackage, as (table, GeoPackage): {mismatched}"
+            )
+    elif existing:
         session.execute(sa.text("SET LOCAL statement_timeout = '0'"))
         non_null = session.execute(
             sa.text(
@@ -305,7 +322,8 @@ def invalidate_document_caches(
     name must have maps. Commits every `INVALIDATE_BATCH` documents, so a run
     cut short keeps its progress and a re-run finishes it. County aggregates
     refresh themselves when an evaluation asks for a new column
-    (`CountyContext.eguia_ideal`).
+    (`CountyContext.eguia_ideal`); replaced values of an existing column reach
+    them only when the backend restarts, so restart it before calling this.
     """
 
     def count(model, condition) -> int:

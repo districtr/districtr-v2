@@ -353,21 +353,32 @@ def create_shatterable_gerrydb_view(
 @click.option(
     "--columns",
     "-c",
-    help="Comma-separated columns to fill; each must be missing or all NULL",
+    help="Comma-separated columns to fill; each must be missing or all NULL "
+    "unless --overwrite is given",
     required=True,
 )
+@click.option(
+    "--overwrite",
+    is_flag=True,
+    default=False,
+    help="Also replace the values of columns that already hold data; each "
+    "must have the same type in the table as in the GeoPackage",
+)
 @with_session
-def add_gerrydb_columns(session: Session, gpkg: str, columns: str):
+def add_gerrydb_columns(session: Session, gpkg: str, columns: str, overwrite: bool):
     """Add GeoPackage columns to an onboarded GerryDB table, joined on path.
 
     Run rebuild-shatterable-view on every view built on the table, then
     invalidate-document-caches on the view and its tables: maps that read the
-    table directly see the new columns at once.
+    table directly see the new columns at once. After --overwrite, restart the
+    backend before invalidate-document-caches: its processes keep the old
+    county data in memory until then.
     """
     result = _add_gerrydb_columns(
         session=session,
         gpkg=gpkg,
         columns=[c.strip() for c in columns.split(",") if c.strip()],
+        overwrite=overwrite,
     )
     click.echo(f"Table: {GERRY_DB_SCHEMA}.{result.table}")
     click.echo(f"Filled columns: {', '.join(result.filled)}")
