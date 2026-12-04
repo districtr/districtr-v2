@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
-import {useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useAssignmentsStore} from './assignmentsStore';
 import {useMapControlsStore} from './mapControlsStore';
 import {idb} from '../utils/idb/idb';
@@ -163,5 +163,45 @@ describe('a block view session', () => {
     const pending = useAssignmentsStore.getState().pendingShatterUndoState!;
     expect([...pending.shatterIds.parents].sort()).toEqual(['A', 'B']);
     expect(pending.zoneAssignments).toEqual(before);
+  });
+});
+
+describe('healing before a save', () => {
+  test('heals the uniform units left behind, not the open one, and keeps the undo snapshot', async () => {
+    await useMapStore.getState().enterBlockView('A');
+    await useMapStore.getState().enterBlockView('B');
+    paint('b2', 1);
+    const pending = {} as any;
+    useAssignmentsStore.setState({pendingShatterUndoState: pending});
+
+    healBlockViewParentsBeforeSave();
+    expect(broken().has('A')).toBe(false);
+    expect(useAssignmentsStore.getState().zoneAssignments.get('A')).toBe(1);
+    // B is open: still broken, still in block view.
+    expect(broken().has('B')).toBe(true);
+    expect([...useMapStore.getState().captiveIds]).toEqual(['b1', 'b2']);
+    expect(useAssignmentsStore.getState().pendingShatterUndoState).toBe(pending);
+  });
+
+  test('writes nothing when no unit left behind can heal', async () => {
+    await useMapStore.getState().enterBlockView('B');
+    await useMapStore.getState().enterBlockView('A');
+    const before = useAssignmentsStore.getState();
+
+    healBlockViewParentsBeforeSave();
+    const after = useAssignmentsStore.getState();
+    expect(after.clientLastUpdated).toBe(before.clientLastUpdated);
+    expect(after.shatterIds).toBe(before.shatterIds);
+  });
+
+  test('waits for the next save while paint is still staged', async () => {
+    await useMapStore.getState().enterBlockView('B');
+    paint('b2', 1);
+    await useMapStore.getState().enterBlockView('A');
+    useAssignmentsStore.setState({accumulatedAssignments: new Map([['a1', 1]])});
+
+    healBlockViewParentsBeforeSave();
+    expect(broken().has('B')).toBe(true);
+    expect(useAssignmentsStore.getState().accumulatedAssignments.size).toBe(1);
   });
 });

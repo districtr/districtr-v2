@@ -19,6 +19,7 @@ import {QueryObserverResult} from '@tanstack/react-query';
 import {resetZoneColors} from '@utils/map/resetZoneColors';
 import {setZones} from '@utils/map/setZones';
 import {blockTilesReady, requestBlockTiles} from '@utils/map/blockTiles';
+import {checkIfSameZone} from '@utils/map/checkIfSameZone';
 import {FALLBACK_NUM_COMMUNITIES} from '@/app/constants/document/limits';
 import {
   aliasesForCount,
@@ -355,9 +356,48 @@ export interface MapStore {
   setPassword: (password: string | null | undefined) => void;
 }
 
-// Units opened in the current block view session, healed together on exit.
+// Units opened in the current block view session, healed together on exit (and
+// before each save, for those left behind).
 // Not store state: nothing renders from it.
 const blockViewParents = new Set<string>();
+
+/**
+ * Heals the units this block view session left behind, so a save never stores a unit
+ * still broken with all its blocks in one zone. Leaves the open unit alone (healing it
+ * would close block view under the user); leaving block view heals that one.
+ */
+export const healBlockViewParentsBeforeSave = () => {
+  const openParentId = useMapStore.getState().focusFeatures[0]?.id?.toString();
+  const parentIds = new Set(Array.from(blockViewParents).filter(id => id !== openParentId));
+  if (!parentIds.size) return;
+  const isCoi = useMapControlsStore.getState().mapMode === MAP_MODES.COI;
+  const store = isCoi ? useCoiAssignmentsStore : useAssignmentsStore;
+  // A heal drops staged paint, so mid-stroke this waits for the next save.
+  if (store.getState().accumulatedAssignments.size) return;
+  if (isCoi) {
+    useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities(parentIds);
+  } else {
+    const {zoneAssignments, parentToChild, pendingShatterUndoState} =
+      useAssignmentsStore.getState();
+    // The district heal writes a new timestamp even when nothing heals, so pass it only
+    // units that will.
+    const healable = new Set(
+      Array.from(parentIds).filter(id => {
+        const children = parentToChild.get(id);
+        return !!children?.size && checkIfSameZone(children, zoneAssignments).shouldHeal;
+      })
+    );
+    if (!healable.size) return;
+    useAssignmentsStore
+      .getState()
+      .healParentsIfAllChildrenInSameZone({_parentIds: healable}, 'state');
+    // The heal clears the session's pending undo snapshot; keep it so undo still
+    // returns to before the session's first break.
+    useAssignmentsStore.setState({pendingShatterUndoState});
+  }
+  const {parents} = store.getState().shatterIds;
+  parentIds.forEach(id => !parents.has(id) && blockViewParents.delete(id));
+};
 
 const initialLoadingState =
   typeof window !== 'undefined' &&

@@ -23,7 +23,7 @@ import {
   getSelectingClickLayer,
   breakUnit,
   breakClickedUnitFromBlockView,
-  updateBlockViewCursor,
+  breakTargetHover,
   mapEventHandlers,
 } from '@/app/utils/events/mapEvents';
 
@@ -145,7 +145,7 @@ export const handleCoiMapClick = throttle((e: MapLayerMouseEvent | MapLayerTouch
 
 export const handleCoiMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouchEvent) => {
   const mapRef = e.target;
-  updateBlockViewCursor(e);
+  const jumpHover = breakTargetHover(e);
   const mapStore = useMapStore.getState();
   const mapControls = useMapControlsStore.getState();
 
@@ -191,7 +191,7 @@ export const handleCoiMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerT
   // Keep updating while painting too, so the brush footprint follows the
   // cursor during a drag instead of freezing at the mousedown spot.
   if (isBrushingTool && !isTouchEvent) {
-    setHoverFeatures(selectedFeatures || []);
+    setHoverFeatures(jumpHover ?? selectedFeatures ?? []);
   }
   if (selectedFeatures && isBrushingTool && isPainting && hasCommunities) {
     mutateCommunityAssignments(

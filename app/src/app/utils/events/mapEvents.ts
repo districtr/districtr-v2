@@ -26,6 +26,7 @@ import {
   INTERACTIVE_LAYERS,
   CANONICAL_LAYER_IDS,
   COUNTY_SOURCE_ID,
+  BLOCK_SOURCE_ID,
 } from '@constants/map/layerIds';
 import {ACTIVE_TOOLS, type ActiveTool} from '@constants/map/tools';
 import {ResetMapSelectState} from '@utils/events/handlers';
@@ -124,7 +125,8 @@ if (typeof module !== 'undefined' && (module as any).hot) {
  * Break the clicked unit, or reopen it if it's already broken (the click is on
  * one of its blocks). From inside block view this jumps, leaving the current
  * unit broken: the units opened in one session heal together on exit
- * (exitBlockView). Returns whether the click picked a unit.
+ * (exitBlockView), and those left behind at the next save. Returns whether the
+ * click picked a unit.
  */
 export const breakUnit = (features: MapGeoJSONFeature[]) => {
   const mapStore = useMapStore.getState();
@@ -144,25 +146,24 @@ export const breakUnit = (features: MapGeoJSONFeature[]) => {
 };
 
 /**
- * In block view, a Paint or Erase click outside the unit's blocks moves to
- * the clicked unit instead: it breaks an unbroken one, or reopens a broken
- * one, with the tool kept. Returns whether it did.
+ * In block view with Paint or Erase, the units and blocks under the pointer that a
+ * click could move to, or undefined outside that state. Broken units drop out of the
+ * unit layer here (filterFeatures skips parents that have blocks), so they're picked
+ * by their blocks. Same filtering as picking a unit to break: not the brush's
+ * paint-over or locked-zone rules (activeTool is Paint here), only units and blocks
+ * in locked zones.
  */
-export const breakClickedUnitFromBlockView = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+const blockViewJumpCandidates = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
   const {activeTool, mapOptions} = useMapControlsStore.getState();
   if (
     (activeTool !== ACTIVE_TOOLS.BRUSH && activeTool !== ACTIVE_TOOLS.ERASER) ||
     !useMapStore.getState().captiveIds.size
   ) {
-    return false;
+    return undefined;
   }
-  // Broken units drop out of the unit layer here (filterFeatures skips parents
-  // that have blocks), so they're picked by their blocks. Same filtering as
-  // picking a unit to break: not the brush's paint-over or locked-zone rules
-  // (activeTool is Paint here), only units and blocks in locked zones.
   const lockedAreas = useToolbarStore.getState().superDraw ? mapOptions.lockPaintedAreas : [];
   const {zoneAssignments} = useAssignmentsStore.getState();
-  const units = filterFeatures({
+  return filterFeatures({
     _features: e.target.queryRenderedFeatures(e.point, {
       layers: [BLOCK_HOVER_LAYER_ID, BLOCK_HOVER_LAYER_ID_CHILD],
     }),
@@ -172,27 +173,59 @@ export const breakClickedUnitFromBlockView = (e: MapLayerMouseEvent | MapLayerTo
       f => !lockedAreas.includes(zoneAssignments.get(f.id?.toString() || '') ?? null),
     ],
   });
-  return breakUnit(units);
 };
 
 /**
- * In block view with Paint or Erase, a crosshair outside the unit's blocks,
- * where a click moves to the unit under it instead of painting (the picking
- * state's crosshair comes from the container's cursor-shatter class). Only
- * writes the style when it changes.
+ * In block view, a Paint or Erase click outside the unit's blocks moves to
+ * the clicked unit instead: it breaks an unbroken one, or reopens a broken
+ * one, with the tool kept. Returns whether it did.
  */
-export const updateBlockViewCursor = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
-  const {activeTool} = useMapControlsStore.getState();
-  const {captiveIds} = useMapStore.getState();
-  const outsideBlocks =
-    (activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER) &&
-    captiveIds.size > 0 &&
-    !e.target
-      .queryRenderedFeatures(e.point, {layers: [BLOCK_HOVER_LAYER_ID_CHILD]})
-      .some(f => captiveIds.has(String(f.id)));
+export const breakClickedUnitFromBlockView = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+  const units = blockViewJumpCandidates(e);
+  return units ? breakUnit(units) : false;
+};
+
+/**
+ * The unit a click at the pointer would break or move to, to highlight instead of the
+ * brush footprint: with Break, picked as its click picks (handleMapClick); with Paint or
+ * Erase in block view, as breakClickedUnitFromBlockView picks, where it also sets a
+ * crosshair (Break's comes from the container's cursor-shatter class). Using the
+ * clicks' own rules keeps the highlight and the click in agreement. With Paint or Erase,
+ * null (the brush's own hover applies) during a stroke or where a click would paint.
+ */
+export const breakTargetHover = (
+  e: MapLayerMouseEvent | MapLayerTouchEvent
+): MapGeoJSONFeature[] | null => {
+  const {activeTool, paintFunction, isPainting, mapMode} = useMapControlsStore.getState();
+  const {focusFeatures, mapDocument} = useMapStore.getState();
+  const isBreak = activeTool === ACTIVE_TOOLS.SHATTER;
+  const units = isBreak
+    ? paintFunction(
+        e.target,
+        e,
+        0,
+        mapDocument?.child_layer
+          ? [BLOCK_HOVER_LAYER_ID, BLOCK_HOVER_LAYER_ID_CHILD]
+          : [BLOCK_HOVER_LAYER_ID]
+      )
+    : blockViewJumpCandidates(e);
+  const {childToParent} =
+    mapMode === MAP_MODES.COI ? useCoiAssignmentsStore.getState() : useAssignmentsStore.getState();
+  const target = units && getBreakTarget(units, childToParent, focusFeatures[0]?.id?.toString());
   const canvas = e.target.getCanvas();
-  const cursor = outsideBlocks ? 'crosshair' : '';
+  const cursor = !isBreak && target ? 'crosshair' : '';
   if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+  if (!target || isPainting) return isBreak ? EMPTY_FEATURE_ARRAY : null;
+  if ('units' in target) return target.units;
+  // A broken unit lights up as its whole feature, not the block under the pointer.
+  return [
+    {
+      id: target.parentId,
+      source: BLOCK_SOURCE_ID,
+      sourceLayer: mapDocument?.parent_layer,
+      properties: {},
+    } as unknown as MapGeoJSONFeature,
+  ];
 };
 
 export const handleFeatureSelection = (
@@ -415,7 +448,7 @@ export const handleMapMouseOut = (e: MapLayerMouseEvent | MapLayerTouchEvent) =>
 
 export const handleMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouchEvent) => {
   const mapRef = e.target;
-  updateBlockViewCursor(e);
+  const jumpHover = breakTargetHover(e);
   const mapStore = useMapStore.getState();
   const mapControls = useMapControlsStore.getState();
 
@@ -496,7 +529,7 @@ export const handleMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouc
   // Keep updating while painting too, so the brush footprint follows the
   // cursor during a drag instead of freezing at the mousedown spot.
   if (isBrushingTool && !isTouchEvent) {
-    setHoverFeatures(selectedFeatures || []);
+    setHoverFeatures(jumpHover ?? selectedFeatures ?? []);
   }
   const isMutationTool = activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER;
   if (

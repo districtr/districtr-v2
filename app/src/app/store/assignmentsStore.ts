@@ -5,7 +5,7 @@ import {NullableZone, Zone, GDBPath} from '@constants/map/zone';
 import GeometryWorker from '../utils/GeometryWorker';
 import {demographyService} from '../utils/demography/demographyService';
 import {idb} from '../utils/idb/idb';
-import {useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useDemographyStore} from './demography/demographyStore';
 import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
 import {ConflictContext} from '@constants/document/sync';
@@ -940,6 +940,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
   // One save at a time across stores; see serializeMapSaves.
   handlePutAssignments: serializeMapSaves(async (overwrite = false, opts: SaveOptions = {}) => {
     const {silent = false, autosave = false} = opts;
+    healBlockViewParentsBeforeSave();
     // Flush any pending IDB updates before explicit save
     await idb.flushPendingUpdate();
     if (!(await checkAssignments(autosave ? 'autosave' : 'save'))) {
