@@ -21,6 +21,7 @@ import {PublicDistrictLayers} from './PolygonLayers/PublicDistrictLayers';
 import {DistrictHighlightLabel} from './DistrictHighlightLabel';
 import {BlockDemographicLayers} from './PolygonLayers/BlockDemographicLayers';
 import {BlockSource} from './GeoSources/BlockSource';
+import {PublicPointSource} from './GeoSources/PublicPointSource';
 import type {FilterSpecification} from 'maplibre-gl';
 import {RENDERER_TYPES} from '@constants/map/rendererType';
 
@@ -29,6 +30,9 @@ export const PublicMap: React.FC = () => {
   const setMapRef = useMapStore(state => state.setMapRef);
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const {mapRef, onLoad} = useMapRenderer(RENDERER_TYPES.MAIN, true);
+  const showPopulationNumbers = useMapControlsStore(
+    state => state.mapOptions.showPopulationNumbers
+  );
   const hasDemographicOverlay =
     useMapControlsStore(state => state.mapOptions.demographicDisplayMode) === 'overlay';
 
@@ -88,6 +92,7 @@ export const PublicMap: React.FC = () => {
         </BlockSource>
       )}
       <OverlayLayers layerBeforeId={MAP_LAYER_ANCHOR_IDS.overlays} />
+      {showPopulationNumbers && <PublicPointSource />}
       <MetaLayers isDemographicMap={false} />
       <NavigationControl showCompass={false} showZoom={true} position="bottom-right" />
       <DistrictHighlightLabel />
