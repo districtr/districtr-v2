@@ -3,6 +3,7 @@ import React from 'react';
 import {Flex, Spinner, Text} from '@radix-ui/themes';
 import {useMapStore} from '@store/mapStore';
 import {useMapControlsStore} from '@store/mapControlsStore';
+import {MapPill} from '@components/Map/MapPill';
 import {EvalTransitionOverlay} from './EvalTransitionOverlay';
 import {useViewTransition} from './useViewTransition';
 
@@ -30,6 +31,20 @@ const OverlayCard: React.FC<{message: string}> = ({message}) => (
   </div>
 );
 
+/**
+ * "Loading map…" pill over the map while a switch into View mode loads. Rendered by
+ * the map pages (not the root overlay) so it sits over the map, not the sidebar.
+ */
+export const ViewLoadingPill: React.FC = () => {
+  const loading = useMapControlsStore(state => state.viewTransition === 'display');
+  if (!loading) return null;
+  return (
+    <div role="status" aria-live="polite">
+      <MapPill icon={<Spinner />}>Loading map…</MapPill>
+    </div>
+  );
+};
+
 /** Returns true only once `active` has been true continuously for `delayMs`. */
 function useDelayed(active: boolean, delayMs: number) {
   const [shown, setShown] = React.useState(false);
@@ -48,8 +63,8 @@ function useDelayed(active: boolean, delayMs: number) {
  * Root-mounted overlay for every "map busy" state, in priority order:
  *  1. View transition into Evaluate — themed step sequence.
  *  2. View transition into Display — no card: the view opens directly and fills in
- *     as it loads. An invisible guard holds clicks until the map is painted, so
- *     nothing is edited mid-navigation.
+ *     as it loads, with ViewLoadingPill over the map. An invisible guard holds clicks
+ *     until the map's data arrives, so nothing is edited mid-navigation.
  *  3. Operation lock (save / revert / reset / copy / conflict resolution) — shows
  *     the lock reason.
  *  4. Document loading — generic "Loading map" while a document fetch is in flight,

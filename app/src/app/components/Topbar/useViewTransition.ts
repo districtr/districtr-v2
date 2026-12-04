@@ -6,7 +6,7 @@ import {queryClient} from '@utils/api/queryClient';
 import {PUBLIC_DISTRICTS_QUERY_PREFIX} from '@utils/api/apiHandlers/getPublicDistricts';
 import {EVALUATION_QUERY_PREFIX} from '@utils/api/apiHandlers/getEvaluation';
 
-// Safety cap for when a load signal never arrives (e.g. COI display).
+// Safety cap for when a load signal never arrives.
 const MAX_TRANSITION_MS = 15000;
 // Longer cap while stats/evaluation is still fetching (backend gives up at 120s).
 const MAX_IN_FLIGHT_MS = 120_000;
