@@ -8,6 +8,7 @@ import {
 import {compressors} from 'hyparquet-compressors';
 import {asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects} from 'hyparquet';
 import {AllTabularColumns} from '../api/summaryStats';
+import {countyFipsOfPath} from '../map/countyFips';
 import {GEODATA_URL, PARQUET_URL} from '../api/constants';
 import {prefetchAsyncBuffer, rowGroupsContaining, versionedParquetUrl} from './parquetWorkerUtils';
 
@@ -75,6 +76,11 @@ const ParquetWorker: ParquetWorkerInternals = {
 
   parseDemographyData(data, mapDocument, brokenIds) {
     const brokenIdsSet = new Set(brokenIds);
+    const countyFilter = mapDocument.county_filter;
+    const countySet = countyFilter?.length ? new Set(countyFilter) : null;
+    // Rows arrive grouped by path (~40 long-format rows each): decide once per path.
+    let lastPath: string | undefined;
+    let lastPathInCounty = true;
     // Optimize: single pass to build columnarData directly, avoid intermediate wideDataDict and double iteration
     const columnarData: ColumnarTableData = {
       path: [],
@@ -92,6 +98,15 @@ const ParquetWorker: ParquetWorkerInternals = {
       // Skip rows based on the original logic
       if ((isParent && idInSet) || (!isParent && !idInSet)) {
         continue;
+      }
+      // Drop rows outside the plan's county filter before they ever reach the
+      // main thread.
+      if (countySet) {
+        if (path !== lastPath) {
+          lastPath = path;
+          lastPathInCounty = countySet.has(countyFipsOfPath(path));
+        }
+        if (!lastPathInCounty) continue;
       }
       // Add path and sourceLayer only once per unique path
       if (

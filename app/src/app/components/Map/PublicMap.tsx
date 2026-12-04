@@ -1,7 +1,6 @@
 'use client';
-import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {Protocol} from 'pmtiles';
+import {registerPmtilesProtocol} from '@/app/utils/map/pmtilesProtocol';
 import React, {useCallback, useEffect, useMemo} from 'react';
 import {MAP_OPTIONS} from '@constants/map/viewDefaults';
 import {handleWheelOrPinch} from '@utils/events/mapEvents';
@@ -14,6 +13,7 @@ import {OverlayLayers} from './PolygonLayers/OverlayLayers';
 import {MapLayerAnchors} from './MapLayerAnchors';
 import {MapContainer} from './MapContainer';
 import {useMapRenderer} from '@/app/hooks/useMapRenderer';
+import {useCountyLayerFilter} from '@/app/hooks/useCountyFilter';
 
 import {MAP_LAYER_ANCHOR_IDS} from '@/app/constants/map/layerIds';
 import {PublicSource} from './GeoSources/PublicSource';
@@ -26,6 +26,7 @@ import {RENDERER_TYPES} from '@constants/map/rendererType';
 
 export const PublicMap: React.FC = () => {
   const mapDocument = useMapStore(state => state.mapDocument);
+  const blockFilter = useCountyLayerFilter() ?? (['literal', true] as FilterSpecification);
   const setMapRef = useMapStore(state => state.setMapRef);
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const {mapRef, onLoad} = useMapRenderer(RENDERER_TYPES.MAIN, true);
@@ -42,9 +43,7 @@ export const PublicMap: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const protocol = new Protocol();
-    maplibregl.addProtocol('pmtiles', protocol.tile);
-    return () => maplibregl.removeProtocol('pmtiles');
+    registerPmtilesProtocol();
   }, []);
 
   const fitMapToBounds = useCallback(() => {
@@ -80,8 +79,8 @@ export const PublicMap: React.FC = () => {
           {!!mapDocument?.parent_layer && (
             <BlockDemographicLayers
               scope="PARENT"
-              layerFilter={['literal', true] as FilterSpecification}
-              outlineFilter={['literal', true] as FilterSpecification}
+              layerFilter={blockFilter}
+              outlineFilter={blockFilter}
               sourceLayerId={mapDocument.parent_layer}
             />
           )}

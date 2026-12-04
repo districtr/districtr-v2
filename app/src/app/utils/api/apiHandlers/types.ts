@@ -56,6 +56,7 @@ export interface DistrictrMap {
   tiles_s3_path: string | null;
   num_districts: number | null;
   map_type: MapType;
+  statefps?: string[];
 }
 
 export interface StatusObject {
@@ -116,6 +117,9 @@ export interface DocumentObject extends StatusObject {
   updated_at: string;
   extent: [number, number, number, number]; // [minx, miny, maxx, maxy]
   map_metadata: DocumentMetadata;
+  /** 5-char county FIPS the plan is restricted to; null/empty = no filter.
+   * Set once at creation; lives on the document table in the DB. */
+  county_filter?: string[] | null;
   color_scheme: string[] | null;
   map_type: MapType;
   comment: string | null;
@@ -153,6 +157,8 @@ export interface DocumentCreate {
   map_type?: MapType;
   metadata?: DocumentMetadata;
   copy_from_doc?: string | number;
+  /** 5-char county FIPS to restrict the plan to; set once at creation */
+  county_filter?: string[];
   /** Portal slug: creates a draft submission alongside the document
    * (the map-from-portal auto-submit pathway). */
   portal_id?: string | null;

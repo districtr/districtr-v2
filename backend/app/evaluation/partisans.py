@@ -234,6 +234,11 @@ def eguia_county(context: DocumentEvaluationContext) -> dict[Election, float]:
         Election Law Journal, 21(1): 84–103. Doi: https://doi.org/10.1089/elj.2020.0691
     """
 
+    # The county ideal spans the whole state, so it's no benchmark for a plan
+    # restricted to some of its counties.
+    if context.county_filter:
+        return {}
+
     # Keyed by parent_layer rather than gerrydb_table_name, since the latter may integrate
     # both the parent layer and the child layer (e.g. block-level vs. vtd-level), which,
     # when aggregated, will result in double population counts.

@@ -2,7 +2,9 @@ from datetime import datetime
 from enum import Enum, StrEnum
 import re
 import unicodedata
-from pydantic import BaseModel, field_validator
+from typing import Annotated
+from pydantic import BaseModel, StringConstraints, field_validator
+from pydantic import Field as PydanticField
 from sqlmodel import (
     Field,
     ForeignKey,
@@ -364,6 +366,13 @@ class Document(TimeStampMixin, SQLModel, table=True):
     color_scheme: list[str] | None = Field(
         sa_column=Column(ARRAY(String), nullable=True)
     )
+    # 5-char county FIPS (STATEFP+COUNTYFP) the plan is restricted to;
+    # None/empty means no filter. Set once at creation. Scopes the plan's
+    # universe: stats totals, /unassigned, evaluation unit counts, extent
+    # (see COUNTY_FILTER_WHERE_SQL), and on the client tiles/demography/brush.
+    county_filter: list[str] | None = Field(
+        sa_column=Column(ARRAY(String), nullable=True)
+    )
     community_metadata_list: list[CommunityMetadata] | None = Field(
         sa_column=Column(JSON, nullable=True)
     )
@@ -417,9 +426,24 @@ class DocumentCreate(BaseModel):
     metadata: DocumentMetadata | None = None
     copy_from_doc: str | int | None = None  # document_id to copy from
     assignments: list[list[str]] | None = None  # Option to load block assignments
+    # 5-char county FIPS to restrict the plan to; set once at creation.
+    # Capped above the largest state's county count (TX, 254).
+    county_filter: (
+        Annotated[
+            list[Annotated[str, StringConstraints(pattern=r"^[0-9]{5}$")]],
+            PydanticField(max_length=300),
+        ]
+        | None
+    ) = None
     # Portal slug: when set, a draft submission is created alongside the
     # document (the map-from-portal auto-submit pathway).
     portal_id: str | None = None
+
+    @field_validator("county_filter")
+    @classmethod
+    def dedupe_county_filter(cls, v: list[str] | None) -> list[str] | None:
+        # Duplicates would make the client's maplibre match filters invalid.
+        return sorted(set(v)) if v else None
 
 
 # TODO: Remove this table
@@ -473,6 +497,7 @@ class DocumentPublic(BaseModel):
     updated_at: datetime
     extent: list[float] | None = None
     map_metadata: DocumentMetadata | None
+    county_filter: list[str] | None = None
     access: DocumentShareStatus = DocumentShareStatus.edit
     # True when an edit password is set, so read-only viewers can be offered an
     # "unlock to edit" affordance. The hash itself is never exposed.

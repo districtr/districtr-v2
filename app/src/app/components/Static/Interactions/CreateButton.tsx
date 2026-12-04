@@ -14,10 +14,11 @@ import {setDraftSubmission} from '@/app/utils/draftSubmissions';
 
 /**
  * Creates a new map document from a DistrictrMap and routes to the editor.
- * Shared by CreateButton and PlaceMapGrid's cards.
+ * Shared by CreateButton, PlaceMapGrid's cards, and CountyPlanMenu. The view
+ * and optional county filter are passed per call (CountyPlanMenu creates plans
+ * for many counties from one hook instance).
  */
 export const useCreateMapDocument = (
-  view: Partial<DistrictrMap>,
   isCommunity?: boolean,
   portalId?: string | null,
   collectionMode?: string | null
@@ -33,12 +34,13 @@ export const useCreateMapDocument = (
     !userID && setUserID();
   }, [userID, setUserID]);
 
-  const createPlan = async () => {
+  const createPlan = async (view: Partial<DistrictrMap>, countyFilter?: string[]) => {
     if (!view.districtr_map_slug || isCreating) return;
     setIsCreating(true);
     const r = await createMapDocument({
       districtr_map_slug: view.districtr_map_slug,
       map_type: shouldMakeCommunity ? MAP_TYPES.COMMUNITY : view.map_type,
+      county_filter: countyFilter?.length ? countyFilter : undefined,
       portal_id: portalId ?? undefined,
     });
     if (r.ok) {
@@ -79,16 +81,11 @@ export const CreateButton: React.FC<{
   portalId?: string | null;
   collectionMode?: string | null;
 }> = ({view, extraClasses, isCommunity, portalId, collectionMode}) => {
-  const {createPlan, isCreating} = useCreateMapDocument(
-    view,
-    isCommunity,
-    portalId,
-    collectionMode
-  );
+  const {createPlan, isCreating} = useCreateMapDocument(isCommunity, portalId, collectionMode);
 
   return (
     <Button
-      onClick={createPlan}
+      onClick={() => createPlan(view)}
       loading={isCreating}
       className={`w-fit h-auto px-2 py-1 ${extraClasses}`}
       aria-label={`Create ${view.name} map`}

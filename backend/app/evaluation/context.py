@@ -26,6 +26,7 @@ from app.core.config import settings
 from app.evaluation.types import Election, CountyGeoid, DistrictId
 from app.models import Assignments, DistrictUnionsResponse, DistrictrMap, Document
 from app.utils import (
+    COUNTY_FILTER_WHERE_SQL,
     update_or_select_district_stats,
     assert_safe_ident,
     get_gerrydb_numeric_cols,
@@ -367,24 +368,32 @@ class DocumentEvaluationContext:
         return self._districtr_map.parent_geo_unit_type
 
     @cached_property
-    def num_parent_units(self) -> int:
-        """Total number of units in the parent layer."""
+    def county_filter(self) -> list[str] | None:
+        """County FIPS the plan is restricted to, or None for the whole map."""
+        return self._document.county_filter
+
+    def _count_units(self, layer: str) -> int:
+        """Units in `layer`, limited to the document's county_filter if it has one."""
+        county_filter = self.county_filter
+        where = COUNTY_FILTER_WHERE_SQL if county_filter else ""
         return self.session.execute(
             sqlalchemy.text(
-                f"SELECT count(*) FROM gerrydb.{assert_safe_ident(self.parent_layer)}"
-            )
+                f"SELECT count(*) FROM gerrydb.{assert_safe_ident(layer)} {where}"
+            ),
+            {"county_filter": county_filter} if county_filter else {},
         ).scalar()
+
+    @cached_property
+    def num_parent_units(self) -> int:
+        """Total number of units in the parent layer (the plan's counties only)."""
+        return self._count_units(self.parent_layer)
 
     @cached_property
     def num_child_units(self) -> int | None:
         """Total number of child (block) units, or None for non-shatterable maps."""
         if not self.is_shatterable:
             return None
-        return self.session.execute(
-            sqlalchemy.text(
-                f"SELECT count(*) FROM gerrydb.{assert_safe_ident(self.child_layer)}"
-            )
-        ).scalar()
+        return self._count_units(self.child_layer)
 
     @cached_property
     def zone_assignments(self) -> list[tuple[Geoid, DistrictId]]:
@@ -490,6 +499,13 @@ class CountyContext:
         if not self._name_cache:
             self._name_cache = self._load_county_names()
         return self._name_cache[geoid]
+
+    def county_names_for_states(self, statefps: list[str]) -> dict[CountyGeoid, str]:
+        """Return {county_geoid: name} for every county in the given state FIPS."""
+        if not self._name_cache:
+            self._name_cache = self._load_county_names()
+        prefixes = tuple(statefps)
+        return {g: n for g, n in self._name_cache.items() if g.startswith(prefixes)}
 
     def county_populations(
         self, gerrydb_table: GerrydbTableName, session: sqlmodel.Session

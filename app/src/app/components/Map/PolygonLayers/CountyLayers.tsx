@@ -1,7 +1,9 @@
 'use client';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
+import {useMapStore} from '@/app/store/mapStore';
 import {useOverlayStore} from '@/app/store/overlayStore';
 import {useIsSingleCounty} from '@/app/hooks/useIsSingleCounty';
+import {CONNECTICUT_STATE_FIPS} from '@constants/meta/usStates';
 import {GEODATA_URL} from '@/app/utils/api/constants';
 import {FilterSpecification} from 'maplibre-gl';
 import {useMemo} from 'react';
@@ -25,9 +27,22 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const hoveredCountyGeoid = useMapControlsStore(state => state.hoveredCountyGeoid);
   const paintConstraint = useOverlayStore(state => state.paintConstraint);
+  const documentCountyFilter = useMapStore(state => state.mapDocument?.county_filter);
   const isSingleCounty = useIsSingleCounty();
   const countyMaskId =
     paintConstraint?.overlayId === COUNTY_SOURCE_ID ? paintConstraint.featureId : null;
+  // Counties kept visible: an active county paint mask wins; otherwise the
+  // document's persisted county filter. Connecticut's codes never match this
+  // layer's planning regions (see PaintByCounty), so its mask would dim the
+  // whole state — skip it there.
+  const documentMaskIds = documentCountyFilter?.filter(
+    fips => !fips.startsWith(CONNECTICUT_STATE_FIPS)
+  );
+  const maskedCountyIds: string[] | null = countyMaskId
+    ? [countyMaskId]
+    : documentMaskIds?.length
+      ? documentMaskIds
+      : null;
 
   const countyFilter = useMemo(() => {
     // If stateFipsSet is set and not empty, match any of its values
@@ -45,8 +60,9 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
   }, [mapOptions.stateFipsSet]);
 
   // Single-county maps have no county lines worth drawing (and county paint
-  // is already unavailable there).
-  if (isSingleCounty) return null;
+  // is already unavailable there). A county-filtered document still needs its
+  // dim mask, and its demography is pre-filtered so it often reads as single-county.
+  if (isSingleCounty && !documentCountyFilter?.length) return null;
 
   return (
     <>
@@ -67,7 +83,9 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
             'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 6, 1.5, 9, 3, 18, 5],
           }}
           layout={{
-            visibility: mapOptions.showCountyBoundaries ? 'visible' : 'none',
+            // Single-county plans keep this source for the mask, but hide the
+            // toggle, so the line stays off there.
+            visibility: mapOptions.showCountyBoundaries && !isSingleCounty ? 'visible' : 'none',
           }}
           filter={countyFilter}
         />
@@ -127,10 +145,10 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
           paint={HIGHLIGHT_FILL_COLOR}
           filter={countyFilter}
         />
-        {/* Dim everything outside the active county paint mask.
+        {/* Dim everything outside the county paint mask or document filter.
             NOTE: must be direct children of <Source> (no fragment) so
             react-map-gl can inject the source prop. */}
-        {countyMaskId && (
+        {maskedCountyIds && (
           <Layer
             id={CANONICAL_LAYER_IDS.COUNTIES.MASK}
             beforeId={MAP_LAYER_ANCHOR_IDS.hover}
@@ -144,11 +162,13 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
               [
                 'all',
                 countyFilter,
-                ['!', ['==', ['get', 'GEOID'], countyMaskId]],
+                ['!', ['match', ['get', 'GEOID'], maskedCountyIds, true, false]],
               ] as FilterSpecification
             }
           />
         )}
+        {/* Selected outline only for the county paint mask — the persistent
+            document filter shows the dim mask alone, no outline. */}
         {countyMaskId && (
           <Layer
             id={CANONICAL_LAYER_IDS.COUNTIES.SELECTED}
