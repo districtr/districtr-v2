@@ -138,7 +138,9 @@ def add_gerrydb_columns(
     named column with `UPDATE ... FROM` it. The fill fails unless every table
     row and every GeoPackage row match on `path`. If the fill fails, the
     columns this run added are dropped again and replaced values are rolled
-    back. The caller commits the fill.
+    back. The fill also sets the table's `gerrydbtable.updated_at`, which makes
+    every backend process reload the table's county data on its next
+    evaluation. The caller commits the fill.
     """
     table = assert_safe_ident(Path(urlparse(gpkg).path).stem)
     invalid = [c for c in columns if not _NEW_COLUMN_RE.match(c)]
@@ -234,6 +236,12 @@ def add_gerrydb_columns(
                 f"{rows_updated} matched of {len(values)} GeoPackage rows and "
                 f"{table_rows} table rows"
             )
+        # County data held in backend memory reloads when this timestamp
+        # changes (`CountyContext`), so it commits together with the fill.
+        session.execute(
+            sa.text("UPDATE gerrydbtable SET updated_at = now() WHERE name = :name"),
+            {"name": table},
+        )
     except Exception:
         session.rollback()
         _drop_columns_autocommit(session, table, to_add)
@@ -321,9 +329,8 @@ def invalidate_document_caches(
     `dry_run`, only counts. A name no map reads counts zero, but at least one
     name must have maps. Commits every `INVALIDATE_BATCH` documents, so a run
     cut short keeps its progress and a re-run finishes it. County aggregates
-    refresh themselves when an evaluation asks for a new column
-    (`CountyContext.eguia_ideal`); replaced values of an existing column reach
-    them only when the backend restarts, so restart it before calling this.
+    reload themselves when `add_gerrydb_columns` sets the table's
+    `gerrydbtable.updated_at` (`CountyContext`).
     """
 
     def count(model, condition) -> int:

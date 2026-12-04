@@ -126,7 +126,7 @@ For new data on a state that is already onboarded, such as a new election, or co
 
 6. **Rebuild and upload the view's parquet**, which feeds the frontend's demography table (`tabular build-parquet --parent-layer … --child-layer … -o <view>.parquet -f --upload`), then invalidate `/tabular/<view>.parquet*` on the CDN, which caches parquets for a year. Pages loaded after the invalidation read the new file, because the frontend tags the parquet url with the file's `Last-Modified` time; open tabs need a reload. Do this last: the CDN serves the parquet to every environment reading the bucket, so upload it only once every environment's database has the columns.
 
-New columns need no backend restart: county data for the splits and Eguia metrics reloads itself when an evaluation asks for a new election. After `--overwrite`, restart the backend between steps 4 and 5: its processes keep the old county data in memory until then, and an evaluation computed before the restart would be cached with the old values.
+No backend restart is needed: each fill sets its table's `gerrydbtable.updated_at`, and county data for the splits and Eguia metrics reloads when that timestamp changes.
 
 **Verify**: a document created before the change shows the new columns, or the corrected values, in its district stats and its evaluation metrics.
 

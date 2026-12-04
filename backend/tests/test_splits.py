@@ -88,6 +88,15 @@ def _put_assignments(client, document_id, assignments):
     assert resp.status_code == 200
 
 
+def _seed_counties(session, table, populations) -> None:
+    """Put county data in memory as if `table` had just been loaded."""
+    COUNTY_CONTEXT._tables[table] = CountyTable(
+        populations=populations,
+        ideals={},
+        stamp=COUNTY_CONTEXT._stamp(table, session),
+    )
+
+
 def _create_context(client, session, assignments, ideal_population=_KS_ELLIS_IDEAL_POP):
     """Create a document, insert assignments, pre-seed county pops, return a context."""
     resp = client.post(
@@ -96,9 +105,7 @@ def _create_context(client, session, assignments, ideal_population=_KS_ELLIS_IDE
     assert resp.status_code == 201
     document_id = resp.json()["document_id"]
     _put_assignments(client, document_id, assignments)
-    COUNTY_CONTEXT._tables[_KS_ELLIS_TABLE] = CountyTable(
-        populations={_KS_ELLIS_COUNTY: _KS_ELLIS_TOTAL_POP}, ideals={}
-    )
+    _seed_counties(session, _KS_ELLIS_TABLE, {_KS_ELLIS_COUNTY: _KS_ELLIS_TOTAL_POP})
     COUNTY_CONTEXT._name_cache.update(_COUNTY_NAMES)
     return _StubSplitsContext(
         session, document_id=document_id, ideal_population=ideal_population
@@ -186,8 +193,8 @@ def test_county_pieces_cold_cache_shatterable_map(
     """
     _KS_ELLIS_PARENT_LAYER = GerrydbTableName("ks_ellis_county_vtd")
     _cleanup_county_context()
-    COUNTY_CONTEXT._tables[_KS_ELLIS_PARENT_LAYER] = CountyTable(
-        populations={_KS_ELLIS_COUNTY: _KS_ELLIS_TOTAL_POP}, ideals={}
+    _seed_counties(
+        session, _KS_ELLIS_PARENT_LAYER, {_KS_ELLIS_COUNTY: _KS_ELLIS_TOTAL_POP}
     )
     COUNTY_CONTEXT._name_cache.update(_COUNTY_NAMES)
     try:
@@ -239,7 +246,7 @@ def test_county_pieces_empty_when_no_county_pops(
     assert resp.status_code == 201
     document_id = resp.json()["document_id"]
     _put_assignments(client, document_id, _THREE_ZONE_ASSIGNMENTS)
-    COUNTY_CONTEXT._tables[_KS_ELLIS_TABLE] = CountyTable(populations={}, ideals={})
+    _seed_counties(session, _KS_ELLIS_TABLE, {})
     try:
         ctx = _StubSplitsContext(session, document_id=document_id)
         assert county_pieces(ctx) == {}

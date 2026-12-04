@@ -370,9 +370,7 @@ def add_gerrydb_columns(session: Session, gpkg: str, columns: str, overwrite: bo
 
     Run rebuild-shatterable-view on every view built on the table, then
     invalidate-document-caches on the view and its tables: maps that read the
-    table directly see the new columns at once. After --overwrite, restart the
-    backend before invalidate-document-caches: its processes keep the old
-    county data in memory until then.
+    table directly see the new columns at once.
     """
     result = _add_gerrydb_columns(
         session=session,

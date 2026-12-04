@@ -262,6 +262,31 @@ def test_add_gerrydb_columns_overwrite_refuses_type_mismatch(
     assert _table_rows(engine) == rows_before
 
 
+def test_add_gerrydb_columns_sets_the_table_timestamp(engine, tmp_path, target_table):
+    """Backends reload a layer's county data when this timestamp changes."""
+    name = {"name": TARGET_TABLE}
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO gerrydbtable (uuid, name, updated_at) "
+                "VALUES (gen_random_uuid(), :name, '2020-01-01')"
+            ),
+            name,
+        )
+    try:
+        gpkg = _write_gpkg(tmp_path, "source", SOURCE_ROWS)
+        result = _add_columns("--columns", "pres_24_dem", gpkg=gpkg)
+        assert result.returncode == 0, result.stderr
+        with engine.connect() as conn:
+            updated_at = conn.execute(
+                text("SELECT updated_at FROM gerrydbtable WHERE name = :name"), name
+            ).scalar_one()
+        assert updated_at.year > 2020
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM gerrydbtable WHERE name = :name"), name)
+
+
 def test_add_gerrydb_columns_fills_all_null_column(engine, tmp_path, target_table):
     with engine.begin() as conn:
         conn.execute(
