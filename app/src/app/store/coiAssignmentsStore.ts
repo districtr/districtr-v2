@@ -18,7 +18,7 @@ import {
 } from '../utils/communities';
 import {colorScheme as DefaultColorScheme} from '@/app/constants/colors';
 import {useChartStore} from './chartStore';
-import {useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useMapControlsStore} from './mapControlsStore';
 import {idb} from '../utils/idb/idb';
 import GeometryWorker from '../utils/GeometryWorker';
@@ -864,6 +864,7 @@ export const useCoiAssignmentsStore = createWithFullMiddlewares<CoiAssignmentsSt
     // Additionally, since `setFeatureState` happens synchronously, there is no guessing game of when the state updates
     const featureStateCache = mapRef.style.tileManagers?.[BLOCK_SOURCE_ID]?.getState().state;
     if (!featureStateCache) return;
+    const childLayer = useMapStore.getState().mapDocument?.child_layer;
 
     const popChanges: Record<number, number> = {};
     const editTime = new Date().toISOString();
@@ -876,9 +877,13 @@ export const useCoiAssignmentsStore = createWithFullMiddlewares<CoiAssignmentsSt
       const currentFeatureState = featureStateCache[sourceLayer]?.[id] || {};
       // Never assign a shattered parent: its blocks carry the communities, and its own
       // assignment breaks the population join. Backstop for paint functions that miss the filter.
+      // Nor a block of a whole unit, for the same reason: paint sources still hold a
+      // just-healed unit's blocks (the rendered block layer until its filter reloads,
+      // the county brush's cached blocks), and saving one next to its unit duplicates it.
       if (
         nextAccumulatedAssignments.has(id) ||
         shatterIds.parents.has(id) ||
+        (sourceLayer === childLayer && !shatterIds.children.has(id)) ||
         currentFeatureState?.locked
       )
         return;
@@ -1558,6 +1563,7 @@ export const useCoiAssignmentsStore = createWithFullMiddlewares<CoiAssignmentsSt
   // One save at a time across stores; see serializeMapSaves.
   handlePutAssignments: serializeMapSaves(async (overwrite = false, opts: SaveOptions = {}) => {
     const {silent = false, autosave = false} = opts;
+    healBlockViewParentsBeforeSave();
     // console.log('[COI save] handlePutAssignments called, overwrite:', overwrite);
     await idb.flushPendingUpdate();
     if (!(await checkAssignments(autosave ? 'autosave' : 'save'))) {

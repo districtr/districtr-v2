@@ -5,7 +5,7 @@ import {NullableZone, Zone, GDBPath} from '@constants/map/zone';
 import GeometryWorker from '../utils/GeometryWorker';
 import {demographyService} from '../utils/demography/demographyService';
 import {idb} from '../utils/idb/idb';
-import {useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useDemographyStore} from './demography/demographyStore';
 import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
 import {ConflictContext} from '@constants/document/sync';
@@ -421,6 +421,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
   mutateZoneAssignments: (mapRef, features, zone) => {
     const {accumulatedAssignments, zonesLastUpdated, shatterIds} = get();
     const {setPaintedChanges} = useChartStore.getState();
+    const childLayer = useMapStore.getState().mapDocument?.child_layer;
     // We can access the inner state of the map in a more ergonomic way than the convenience method `getFeatureState`
     // the inner state here gives us access to { [sourceLayer]: { [id]: { ...stateProperties }}}
     // So, we get things like `zone` and `locked` and `broken` etc without needing to check a bunch of different places
@@ -443,9 +444,13 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       const prevAssignment = stateChanges?.zone || state?.zone || false;
       // Never zone a shattered parent: its blocks carry the zone, and its own assignment
       // breaks the population join. Backstop for paint functions that miss the filter.
+      // Nor a block of a whole unit, for the same reason: paint sources still hold a
+      // just-healed unit's blocks (the rendered block layer until its filter reloads,
+      // the county brush's cached blocks), and saving one next to its unit duplicates it.
       const shouldSkip =
         accumulatedAssignments.has(id) ||
         shatterIds.parents.has(id) ||
+        (sourceLayer === childLayer && !shatterIds.children.has(id)) ||
         state?.['locked'] ||
         prevAssignment === zone ||
         false;
@@ -533,8 +538,14 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
     const state = get();
     const mapStoreState = useMapStore.getState();
     const parentIds = _parentIds ?? state.shatterIds.parents;
-    const shatterIds = _shatterIds ?? state.shatterIds;
-    const zoneAssignments = _zoneAssignments ?? state.zoneAssignments;
+    // Work on copies of the store's collections: the render subscribers and undo
+    // history hold the current ones as their "previous" state, and renderShatter
+    // only clears a healed parent's highlight if its previous parents still list it.
+    const shatterIds = _shatterIds ?? {
+      parents: new Set(state.shatterIds.parents),
+      children: new Set(state.shatterIds.children),
+    };
+    const zoneAssignments = _zoneAssignments ?? new Map(state.zoneAssignments);
     const parentToChild = _parentToChild ?? new Map(state.parentToChild);
     const childToParent = _childToParent ?? new Map(state.childToParent);
     const mapRef = _mapRef ?? mapStoreState.getMapRef();
@@ -731,14 +742,20 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       childToParent: currChildToParent,
       zoneAssignments: currZoneAssignments,
       clientLastUpdated,
+      pendingShatterUndoState,
     } = get();
-    const preShatterSnapshot = cloneTemporalSnapshot({
-      shatterIds: currShatterIds,
-      parentToChild: currParentToChild,
-      childToParent: currChildToParent,
-      zoneAssignments: currZoneAssignments,
-      clientLastUpdated,
-    });
+    // A break whose snapshot is still pending (no edit recorded since) keeps
+    // it: breaking one unit and then another before painting is one undo step
+    // back to before the first, rather than leaving the first unit broken.
+    const preShatterSnapshot =
+      pendingShatterUndoState ??
+      cloneTemporalSnapshot({
+        shatterIds: currShatterIds,
+        parentToChild: currParentToChild,
+        childToParent: currChildToParent,
+        zoneAssignments: currZoneAssignments,
+        clientLastUpdated,
+      });
 
     // Ensure both maps are provided or build from each other
     const _parentToChild =
@@ -923,6 +940,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
   // One save at a time across stores; see serializeMapSaves.
   handlePutAssignments: serializeMapSaves(async (overwrite = false, opts: SaveOptions = {}) => {
     const {silent = false, autosave = false} = opts;
+    healBlockViewParentsBeforeSave();
     // Flush any pending IDB updates before explicit save
     await idb.flushPendingUpdate();
     if (!(await checkAssignments(autosave ? 'autosave' : 'save'))) {

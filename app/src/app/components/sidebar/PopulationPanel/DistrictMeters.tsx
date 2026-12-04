@@ -384,6 +384,17 @@ export const DistrictMeters = () => {
   const allDigits = labels.every(label => /^\d+$/.test(label));
   const labelCh = allDigits ? labelChars : Math.ceil(labelChars * 1.25);
   const labelSizerRef = useRef<HTMLDivElement>(null);
+  // The header strip sticks just under the sidebar's own sticky strip (tabs or
+  // stacked-layout controls), whose height differs by layout.
+  // ponytail: measured once at mount; a layout switch remounts this panel.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [stickyTop, setStickyTop] = useState(0);
+  useLayoutEffect(() => {
+    const strip = rootRef.current
+      ?.closest('[data-testid="data-panels"]')
+      ?.querySelector<HTMLElement>('[data-sidebar-strip]');
+    setStickyTop(strip?.offsetHeight ?? 0);
+  }, []);
   const [labelPx, setLabelPx] = useState<number | null>(null);
   const labelsKey = allDigits ? '' : labels.join('\n');
   useLayoutEffect(() => {
@@ -441,7 +452,7 @@ export const DistrictMeters = () => {
   );
 
   return (
-    <Flex direction="column" gap="0" mt="2" style={{width: '100%'}}>
+    <Flex ref={rootRef} direction="column" gap="0" mt="2" style={{width: '100%'}}>
       {/* Above the empty state too: with every district erased, it's the way
           out of a focused-only filter the other tables still apply. */}
       {focusFilter.line}
@@ -455,17 +466,22 @@ export const DistrictMeters = () => {
               labeled where its line crosses the bars. It sits outside the
               rows' ScrollArea, so it has to reserve the same right-edge width
               the scrollbar takes or the columns and the ideal line drift out
-              from under their labels. */}
+              from under their labels. Sticky and opaque, so the labels stay
+              atop the bars while the sidebar scrolls them. */}
           <Flex
             gap="2"
             px="2"
             pb="1"
             align="end"
-            style={
-              rowsScroll
-                ? {paddingRight: `calc(var(--space-2) + ${SCROLL_RESERVED_WIDTH})`}
-                : undefined
-            }
+            style={{
+              position: 'sticky',
+              top: stickyTop,
+              zIndex: 1,
+              background: 'var(--color-panel-solid)',
+              ...(rowsScroll && {
+                paddingRight: `calc(var(--space-2) + ${SCROLL_RESERVED_WIDTH})`,
+              }),
+            }}
           >
             {/* labelColWidth is partly in ch, so the spacer takes the rows' size-2
                 font or it comes out wider than their label cells. */}
