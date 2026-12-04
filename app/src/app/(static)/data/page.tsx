@@ -33,7 +33,7 @@ export default function DataPage() {
         </Link>{' '}
         database, which stores all sorts of geospatial data.
       </Text>
-      <Text size="3">
+      <Text size="3" id="election-data" className="scroll-mt-28">
         For most of our election results, we rely on the tabulations created by the team at{' '}
         <Link
           href="https://davesredistricting.org/maps#aboutdata,section::aboutdata-electiondata"
@@ -41,7 +41,11 @@ export default function DataPage() {
         >
           Dave&apos;s Redistricting
         </Link>
-        .
+        . Dave&apos;s Redistricting obtains precinct-level election results joined to precinct
+        boundaries from partner organizations, chiefly the Voting and Election Science Team (VEST)
+        and the Redistricting Data Hub (RDH), and distributes each precinct&apos;s votes among its
+        census blocks in proportion to block population, so block-level election results are
+        estimates.
       </Text>
       <CTA />
     </Flex>
