@@ -64,6 +64,15 @@ export const useViewTransition = () => {
     };
   }, [viewTransition, setViewTransition]);
 
+  // Back to the editor mid-switch (browser Back): the destination never finishes
+  // loading, so drop the transition instead of holding the editor until the cap.
+  const isEditing = useMapControlsStore(state => state.isEditing);
+  const wasEditing = useRef(isEditing);
+  useEffect(() => {
+    if (isEditing && !wasEditing.current && viewTransitionRef.current) setViewTransition(null);
+    wasEditing.current = isEditing;
+  }, [isEditing, setViewTransition]);
+
   // Clear once the destination view's data is loaded and the minimum has elapsed.
   useEffect(() => {
     if (!minElapsed || !viewTransitionRef.current) return;

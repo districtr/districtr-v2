@@ -1,9 +1,11 @@
 'use client';
 import React from 'react';
 import {Flex, Spinner, Text} from '@radix-ui/themes';
+import {useIsFetching} from '@tanstack/react-query';
 import {useMapStore} from '@store/mapStore';
 import {useMapControlsStore} from '@store/mapControlsStore';
 import {MapPill} from '@components/Map/MapPill';
+import {PUBLIC_DISTRICTS_QUERY_PREFIX} from '@utils/api/apiHandlers/getPublicDistricts';
 import {EvalTransitionOverlay} from './EvalTransitionOverlay';
 import {useViewTransition} from './useViewTransition';
 
@@ -32,12 +34,20 @@ const OverlayCard: React.FC<{message: string}> = ({message}) => (
 );
 
 /**
- * "Loading map…" pill over the map while a switch into View mode loads. Rendered by
- * the map pages (not the root overlay) so it sits over the map, not the sidebar.
+ * "Loading map…" pill over the map while View mode loads: during a switch into it,
+ * and while a view link opened directly fetches its document and district stats.
+ * Rendered by the map pages (not the root overlay) so it sits over the map, not the
+ * sidebar.
  */
 export const ViewLoadingPill: React.FC = () => {
-  const loading = useMapControlsStore(state => state.viewTransition === 'display');
-  if (!loading) return null;
+  const switching = useMapControlsStore(state => state.viewTransition === 'display');
+  const viewMode = useMapControlsStore(state => !state.isEditing && !state.isEval);
+  const documentLoading = useMapStore(state => state.loadingStates.documentLoading);
+  const publicSourceLoaded = useMapStore(state => state.loadingStates.publicSourceLoaded);
+  // Only the first load: a background refetch keeps the drawn districts on screen.
+  const statsLoading =
+    useIsFetching({queryKey: PUBLIC_DISTRICTS_QUERY_PREFIX}) > 0 && !publicSourceLoaded;
+  if (!switching && !(viewMode && (documentLoading || statsLoading))) return null;
   return (
     <div role="status" aria-live="polite">
       <MapPill icon={<Spinner />}>Loading map…</MapPill>
