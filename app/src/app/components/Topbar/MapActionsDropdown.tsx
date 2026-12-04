@@ -1,6 +1,6 @@
 'use client';
 import React, {useState} from 'react';
-import {Button, DropdownMenu, Text} from '@radix-ui/themes';
+import {Button, DropdownMenu, Spinner, Text} from '@radix-ui/themes';
 import {CaretDownIcon, MixIcon} from '@radix-ui/react-icons';
 import {useMapStore} from '@store/mapStore';
 import {useUiHintStore} from '@store/uiHintStore';
@@ -21,6 +21,9 @@ import {canSubmitDraft, getDraftSubmission} from '@/app/utils/draftSubmissions';
 import {useDraftSubmissionStore} from '@store/draftSubmissionStore';
 import {useFeatureFlag} from '@store/featureFlagStore';
 
+// Shortest time the export notice stays up, so a fast export can still be read.
+const EXPORT_NOTICE_MIN_MS = 1500;
+
 /** Consolidated "Map actions" menu for the editor topbar: share, export,
  * district colors, and reset in one dropdown. Saving lives in the topbar SaveButton;
  * Visual settings sit next to the toolbar (sidebar or mobile dock). */
@@ -34,6 +37,8 @@ export const MapActionsDropdown: React.FC<{
   const access = useMapStore(state => state.mapStatus?.access);
   const handleReset = useMapStore(state => state.handleReset);
   const setNotification = useMapStore(state => state.setNotification);
+  const exporting = useMapStore(state => state.exportInProgress);
+  const setExportInProgress = useMapStore(state => state.setExportInProgress);
   const {save} = useMapSaveStatus();
   // Maps started from a portal carry a draft submission. Once the map is
   // ready to share, the user can submit from here as well as from Map
@@ -79,13 +84,30 @@ export const MapActionsDropdown: React.FC<{
       : mapDocument?.public_id;
 
   const downloadExport = async (exportType: string) => {
-    if (!exportId) return;
+    if (!exportId || exporting) return;
+    setExportInProgress(true);
+    const startedAt = Date.now();
+    let handedOver = false;
+    try {
+      handedOver = await runExport(exportType);
+    } finally {
+      // Held long enough to read when the file arrives fast; a failure clears
+      // at once so the notice doesn't sit beside the error.
+      const remaining = EXPORT_NOTICE_MIN_MS - (Date.now() - startedAt);
+      if (handedOver && remaining > 0) await new Promise(r => setTimeout(r, remaining));
+      setExportInProgress(false);
+    }
+  };
+
+  /** Resolves true once the file is handed to the browser. */
+  const runExport = async (exportType: string): Promise<boolean> => {
+    if (!exportId) return false;
     // Save first so the export reflects local edits — but only for editors.
     // On failure just abort: handlePutAssignments already surfaced
     // it (conflict modal or error toast), so a toast here would double-notify.
     if (access === ACCESS_STATES.EDIT) {
       const saveResponse = await save();
-      if (!saveResponse.ok) return;
+      if (!saveResponse.ok) return false;
     }
     // Fetch via the session-aware client (plain anchor navigation can't attach
     // the X-Districtr-Session header) and save the blob through a transient
@@ -100,7 +122,7 @@ export const MapActionsDropdown: React.FC<{
       );
       if (!response.ok) {
         notifyExportFailed(`${response.status}`);
-        return;
+        return false;
       }
       const backendFilename = response.headers
         .get('Content-Disposition')
@@ -126,9 +148,11 @@ export const MapActionsDropdown: React.FC<{
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      return true;
     } catch (e) {
       console.error('Export failed', e);
       notifyExportFailed('network');
+      return false;
     }
   };
 
@@ -148,7 +172,7 @@ export const MapActionsDropdown: React.FC<{
               }`}
               data-testid="map-actions-trigger"
             >
-              <MixIcon />
+              {exporting ? <Spinner /> : <MixIcon />}
               {/* Icon-only on phones to keep the topbar to one row. */}
               <span className="hidden md:inline">Map actions</span>
               <CaretDownIcon />
@@ -186,7 +210,7 @@ export const MapActionsDropdown: React.FC<{
             </DropdownMenu.Item>
           )}
           <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger disabled={!exportId}>
+            <DropdownMenu.SubTrigger disabled={!exportId || exporting}>
               Export assignments
             </DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent>

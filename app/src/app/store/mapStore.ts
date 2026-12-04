@@ -279,6 +279,10 @@ export interface MapStore {
   /** What the focused districts have in common, shown on the map; null for none. */
   hoveredPublicZonesLabel: string | null;
   setHoveredPublicZones: (zones: string[], label?: string) => void;
+  // True while an export is saved, built and downloaded, before the browser
+  // receives the file; drives the topbar spinner and the map's progress pill.
+  exportInProgress: boolean;
+  setExportInProgress: (exporting: boolean) => void;
 
   // SHATTERING
   /**
@@ -883,6 +887,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
     hoveredPublicZonesLabel: null,
     setHoveredPublicZones: (zones, label) =>
       set({hoveredPublicZones: zones, hoveredPublicZonesLabel: label ?? null}),
+    exportInProgress: false,
+    setExportInProgress: exporting => set({exportInProgress: exporting}),
 
     mapStatus: null,
     setMapStatus: mapStatus => {
