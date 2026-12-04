@@ -18,7 +18,7 @@ import {
 } from '../utils/communities';
 import {colorScheme as DefaultColorScheme} from '@/app/constants/colors';
 import {useChartStore} from './chartStore';
-import {useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useMapControlsStore} from './mapControlsStore';
 import {idb} from '../utils/idb/idb';
 import GeometryWorker from '../utils/GeometryWorker';
@@ -1563,6 +1563,7 @@ export const useCoiAssignmentsStore = createWithFullMiddlewares<CoiAssignmentsSt
   // One save at a time across stores; see serializeMapSaves.
   handlePutAssignments: serializeMapSaves(async (overwrite = false, opts: SaveOptions = {}) => {
     const {silent = false, autosave = false} = opts;
+    healBlockViewParentsBeforeSave();
     // console.log('[COI save] handlePutAssignments called, overwrite:', overwrite);
     await idb.flushPendingUpdate();
     if (!(await checkAssignments(autosave ? 'autosave' : 'save'))) {
