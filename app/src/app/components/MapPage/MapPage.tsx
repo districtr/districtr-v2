@@ -30,6 +30,7 @@ import {MAP_MODES} from '@constants/map/mode';
 import {MAP_ROUTES} from '@constants/document/routes';
 import {DEMOGRAPHIC_MODES} from '@constants/map/demographicMode';
 import {BASEMAP_IDS} from '@constants/map/layerStyle';
+import {ViewLoadingPill} from '@components/Topbar/LoadingOverlay';
 
 interface MapPageProps {
   isEditing: boolean;
@@ -145,6 +146,7 @@ function ChildMapPage({isEditing, isEval, mapId}: MapPageProps) {
         <Flex direction="row" className="flex-1 min-h-0 relative">
           {isPublicPage ? <PublicMap /> : <MainMap />}
           {showDemographicMap && (isPublicPage ? <PublicDemographicMap /> : <DemographicMap />)}
+          <ViewLoadingPill />
           {/* Draft-status helper, top-right of the map. Hidden below lg (the
               mobile "View hints" modal serves it); the card sizes itself
               so the right anchor keeps the collapsed header in the corner. */}

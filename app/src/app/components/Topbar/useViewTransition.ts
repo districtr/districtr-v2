@@ -6,7 +6,7 @@ import {queryClient} from '@utils/api/queryClient';
 import {PUBLIC_DISTRICTS_QUERY_PREFIX} from '@utils/api/apiHandlers/getPublicDistricts';
 import {EVALUATION_QUERY_PREFIX} from '@utils/api/apiHandlers/getEvaluation';
 
-// Safety cap for when a load signal never arrives (e.g. COI display).
+// Safety cap for when a load signal never arrives.
 const MAX_TRANSITION_MS = 15000;
 // Longer cap while stats/evaluation is still fetching (backend gives up at 120s).
 const MAX_IN_FLIGHT_MS = 120_000;
@@ -63,6 +63,15 @@ export const useViewTransition = () => {
       if (stepTimer) clearInterval(stepTimer);
     };
   }, [viewTransition, setViewTransition]);
+
+  // Back to the editor mid-switch (browser Back): the destination never finishes
+  // loading, so drop the transition instead of holding the editor until the cap.
+  const isEditing = useMapControlsStore(state => state.isEditing);
+  const wasEditing = useRef(isEditing);
+  useEffect(() => {
+    if (isEditing && !wasEditing.current && viewTransitionRef.current) setViewTransition(null);
+    wasEditing.current = isEditing;
+  }, [isEditing, setViewTransition]);
 
   // Clear once the destination view's data is loaded and the minimum has elapsed.
   useEffect(() => {
