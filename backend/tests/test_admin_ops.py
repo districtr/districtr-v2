@@ -189,6 +189,10 @@ def patch_compose_steps():
             manager.add_extent_to_districtrmap,
         ),
         patch(
+            "app.admin_ops.main.set_new_map_extent_geoid_prefixes",
+            manager.set_new_map_extent_geoid_prefixes,
+        ),
+        patch(
             "app.admin_ops.main.add_districtr_map_to_map_group",
             manager.add_districtr_map_to_map_group,
         ),
@@ -381,6 +385,7 @@ def test_compose_schedules_steps_with_child_layer(
         "create_shatterable_gerrydb_view",
         "create_districtr_map",
         "add_extent_to_districtrmap",
+        "set_new_map_extent_geoid_prefixes",
         "add_districtr_map_to_map_group",
     ]
 
@@ -403,6 +408,8 @@ def test_compose_schedules_steps_with_child_layer(
 
     extent_kwargs = manager.add_extent_to_districtrmap.call_args.kwargs
     assert extent_kwargs["districtr_map_uuid"] == "districtr-map-uuid"
+    prefixes_kwargs = manager.set_new_map_extent_geoid_prefixes.call_args.kwargs
+    assert prefixes_kwargs["districtr_map_uuid"] == "districtr-map-uuid"
 
     group_kwargs = manager.add_districtr_map_to_map_group.call_args.kwargs
     assert group_kwargs["districtr_map_slug"] == "ks-demo-compose"
@@ -424,6 +431,7 @@ def test_compose_schedules_steps_without_child_layer(client, compose_layers):
     assert [call[0] for call in manager.mock_calls] == [
         "create_districtr_map",
         "add_extent_to_districtrmap",
+        "set_new_map_extent_geoid_prefixes",
     ]
     manager.create_shatterable_gerrydb_view.assert_not_called()
     manager.add_districtr_map_to_map_group.assert_not_called()

@@ -26,6 +26,7 @@ from app.utils import (
     create_districtr_map,
     create_shatterable_gerrydb_view,
 )
+from app.geoid_prefixes.main import set_new_map_extent_geoid_prefixes
 from management.load_data import import_gerrydb_view
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -231,9 +232,13 @@ def _compose_districtr_map(
     )
 
     # cli.py create-districtr-map computes the extent (from the parent layer
-    # when no bounds are given) right after the insert; mirror that here.
+    # when no bounds are given) and the block-ID prefix list right after the
+    # insert; mirror that here.
     logger.info("Adding extent for %s", districtr_map_slug)
     add_extent_to_districtrmap(session=session, districtr_map_uuid=districtr_map_uuid)
+    set_new_map_extent_geoid_prefixes(
+        session=session, districtr_map_uuid=districtr_map_uuid
+    )
 
     if group_slug is not None:
         logger.info("Adding %s to map group %s", districtr_map_slug, group_slug)

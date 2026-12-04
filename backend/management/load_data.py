@@ -11,6 +11,7 @@ from app.utils import (
     create_map_group,
 )
 from app.core.io import get_local_or_s3_path
+from app.geoid_prefixes.main import set_new_map_extent_geoid_prefixes
 from app.core.db import get_session
 from app.core.config import settings
 from functools import wraps
@@ -316,6 +317,7 @@ def load_sample_data(
             )
             logger.info(f"Adding extent to districtr map with UUID {u}")
             add_extent_to_districtrmap(session=session, districtr_map_uuid=u)
+            set_new_map_extent_geoid_prefixes(session=session, districtr_map_uuid=u)
             session.commit()
 
         if u is None:

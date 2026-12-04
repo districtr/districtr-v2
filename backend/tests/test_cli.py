@@ -1089,6 +1089,89 @@ def test_add_extent_to_districtr_map_manual_bounds(engine, add_extent_test_setup
 
 
 # ---------------------------------------------------------------------------
+# set-extent-geoid-prefixes
+# ---------------------------------------------------------------------------
+
+# The Ellis County, KS block layer as the block layer of Kansas's
+# custom-districts module, so the module is a whole state.
+SET_PREFIXES_TEST_MAP_SLUG = "ks_custom_districts_v2"
+SET_PREFIXES_TEST_LAYER = "ks_ellis_county_block"
+
+
+def purge_set_prefixes_test_rows(session: Session):
+    purge_test_rows(
+        session,
+        map_slug=SET_PREFIXES_TEST_MAP_SLUG,
+        gerrydbtable_name=SET_PREFIXES_TEST_LAYER,
+    )
+
+
+@pytest.fixture(name="set_prefixes_test_setup")
+def set_prefixes_test_setup_fixture(engine, ks_ellis_county_block):
+    # ks_ellis_county_block (ogr2ogr only): a gerrydbtable row on the
+    # rollback session would hold a lock the CLI's own commit waits on.
+    with Session(engine) as setup_session:
+        purge_set_prefixes_test_rows(setup_session)
+        upsert_gerrydbtable(setup_session, SET_PREFIXES_TEST_LAYER)
+        setup_session.add(
+            make_districtr_map(
+                name="Set prefixes test map",
+                districtr_map_slug=SET_PREFIXES_TEST_MAP_SLUG,
+                parent_layer=SET_PREFIXES_TEST_LAYER,
+            )
+        )
+        setup_session.commit()
+
+    yield
+
+    with Session(engine) as teardown_session:
+        purge_set_prefixes_test_rows(teardown_session)
+
+
+def _stored_prefixes(engine) -> list[str] | None:
+    with Session(engine) as query_session:
+        return query_session.execute(
+            text(
+                "SELECT extent_geoid_prefixes FROM districtrmap "
+                "WHERE districtr_map_slug = :slug"
+            ),
+            {"slug": SET_PREFIXES_TEST_MAP_SLUG},
+        ).scalar_one()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_set_extent_geoid_prefixes(engine, set_prefixes_test_setup, dry_run):
+    """Prints the slug, the entries and the multiple; --dry-run stores nothing"""
+    result_proc = run_cli(
+        "set-extent-geoid-prefixes",
+        "--districtr-map-slug",
+        SET_PREFIXES_TEST_MAP_SLUG,
+        *(["--dry-run"] if dry_run else []),
+    )
+    assert_ok(result_proc)
+
+    assert (
+        f"{SET_PREFIXES_TEST_MAP_SLUG}: 1 entry, multiple 1.00 "
+        f"({SET_PREFIXES_TEST_LAYER}): 20"
+    ) in result_proc.stdout
+    assert _stored_prefixes(engine) == (None if dry_run else ["20"])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("--all", "--districtr-map-slug", SET_PREFIXES_TEST_MAP_SLUG),
+    ],
+)
+def test_set_extent_geoid_prefixes_needs_one_target(args):
+    result_proc = run_cli("set-extent-geoid-prefixes", *args)
+
+    assert result_proc.returncode == 2
+    assert "Give either --districtr-map-slug or --all" in result_proc.stdout
+
+
+# ---------------------------------------------------------------------------
 # batch-create-districtr-maps
 # ---------------------------------------------------------------------------
 

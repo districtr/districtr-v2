@@ -20,6 +20,11 @@ from app.utils import (
     create_spatial_index as _create_spatial_index,
 )
 from app.core.io import get_local_or_s3_path
+from app.geoid_prefixes.main import (
+    MissingStateLayerError,
+    set_extent_geoid_prefixes as _set_extent_geoid_prefixes,
+    set_new_map_extent_geoid_prefixes as _set_new_map_extent_geoid_prefixes,
+)
 from app.stats_refresh import refresh_stale_plans
 from app.evaluation.graph_loader import S3_GRAPH_PREFIX
 from app.constants import GERRY_DB_SCHEMA
@@ -200,6 +205,10 @@ def create_districtr_map(
         _add_extent_to_districtrmap(
             session=session, districtr_map_uuid=districtr_map_uuid, bounds=bounds
         )
+
+    _set_new_map_extent_geoid_prefixes(
+        session=session, districtr_map_uuid=districtr_map_uuid
+    )
 
     logger.info(f"Districtr map created successfully {districtr_map_uuid}")
 
@@ -468,6 +477,58 @@ def add_extent_to_districtr_map(
         session=session, districtr_map_uuid=districtr_map_uuid, bounds=bounds
     )
     logger.info("Updated extent successfully.")
+
+
+@cli.command("set-extent-geoid-prefixes")
+@click.option("--districtr-map-slug", "-d", help="Districtr map slug", required=False)
+@click.option(
+    "--all", "all_maps", is_flag=True, default=False, help="Every districtr map"
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Print the lists and change nothing",
+)
+@with_session
+def set_extent_geoid_prefixes(
+    session: Session, districtr_map_slug: str | None, all_maps: bool, dry_run: bool
+):
+    """Compute and store the census block-ID prefix list of districtr maps.
+
+    The list holds at most 16 prefixes; every census block of the map starts
+    with one of them. Prints each map's slug, entries and multiple: the state
+    blocks the list matches divided by the map's own blocks (1.00 = exact).
+    Maps on one block layer share one computation. A map with no census block
+    layer gets NULL.
+    """
+    if (districtr_map_slug is not None) == all_maps:
+        raise click.UsageError("Give either --districtr-map-slug or --all")
+    stmt = select(DistrictrMap).order_by(DistrictrMap.districtr_map_slug)
+    if districtr_map_slug is not None:
+        stmt = stmt.where(DistrictrMap.districtr_map_slug == districtr_map_slug)
+    districtr_maps = session.execute(stmt).scalars().all()
+    if not districtr_maps:
+        raise click.ClickException(f"No districtr map with slug {districtr_map_slug}")
+
+    try:
+        results = _set_extent_geoid_prefixes(session, districtr_maps, dry_run=dry_run)
+    except MissingStateLayerError as error:
+        raise click.ClickException(str(error)) from error
+
+    for result in results:
+        if result.cover is None:
+            click.echo(f"{result.districtr_map_slug}: no census block layer, NULL")
+            continue
+        entries = len(result.cover.prefixes)
+        click.echo(
+            f"{result.districtr_map_slug}: {entries} "
+            f"{'entry' if entries == 1 else 'entries'}, "
+            f"multiple {result.cover.multiple:.2f} ({result.block_layer}): "
+            + " ".join(result.cover.prefixes)
+        )
+    if dry_run:
+        click.echo("Dry run: nothing written.")
 
 
 @cli.command("batch-create-districtr-maps")

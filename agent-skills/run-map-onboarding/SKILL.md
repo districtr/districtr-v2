@@ -84,7 +84,20 @@ docker-compose exec backend python cli.py create-districtr-map \
 
 **Verify**: `SELECT * FROM districtrmap WHERE districtr_map_slug = '<slug>'` shows the expected row; the map is initially safe to leave `visible=false` until the remaining steps pass. Check `statefps` on the new row: the CLI does not fill it automatically (issue #633), and county-brush behavior is silently disabled on any map whose document metadata lacks it.
 
-### 6. End-to-end verification
+### 6. Check the block-ID prefix list
+
+`create-districtr-map` also stores `extent_geoid_prefixes`: at most 16 census block-ID prefixes that every block of the module starts with ([ADR 0074](../../docs/adr/0074-import-target-by-block-id-prefixes.md)). The block-assignment importer uses it to pick the module a file lands in. It needs the state's block layer, read from the `<abbr>_custom_districts_v2` module; a module created before that one gets NULL and a warning in the log. Fill or refresh it with:
+
+```bash
+docker-compose exec backend python cli.py set-extent-geoid-prefixes \
+  --districtr-map-slug <slug> [--dry-run]
+```
+
+`--all` recomputes every module. The printout gives each module's entries and its multiple (state blocks matched ÷ the module's blocks): one entry and 1.00 for a whole state or a whole county.
+
+A county module becomes an import target when it joins the `custom` map group (`add-districtr-map-to-map-group --districtr-map-slug <slug> --map-group-slug custom`); keep its own group too.
+
+### 7. End-to-end verification
 
 - `docker-compose exec backend python cli.py check-missing-graphs --skip-alert` confirms the graph npz this map needs is actually reachable in S3.
 - Hit `GET /api/gerrydb/views` and create a test `Document` via `POST /api/document` against the new slug; confirm the map loads, shatters (if applicable), and a contiguity check returns without error.
