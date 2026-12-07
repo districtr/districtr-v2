@@ -104,3 +104,4 @@ What follows, including what a later change would have to undo.
 | [0071](0071-compactness-exemplars-sampled.md) | Compactness exemplars are a seeded sample of the 118th Congress districts | 2026-11-12 | Accepted |
 | [0072](0072-maintenance-mode-gates-the-api.md) | Maintenance mode gates the API with a polled per-worker flag | 2026-11-18 | Accepted. Amends 0042. Amended by 0073 |
 | [0073](0073-cms-feature-flags.md) | CMS feature flags ride the site-settings snapshot and fail open | 2026-11-18 | Accepted. Amends 0072 |
+| [0074](0074-import-target-by-block-id-prefixes.md) | A block-assignment import lands in the most specific module whose block-ID prefixes cover it | 2026-12-03 | Accepted |

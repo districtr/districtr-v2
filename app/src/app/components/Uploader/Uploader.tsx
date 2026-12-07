@@ -26,7 +26,7 @@ export const Uploader: React.FC<{
 }> = ({newTab, redirect, onFinish}) => {
   const routePrefix = routeManager.mapUrlRoute;
   const isCoiRoute = routePrefix === MAP_ROUTES.COI;
-  const documentMapType = isCoiRoute ? MAP_TYPES.COMMUNITY : MAP_TYPES.DEFAULT;
+  const documentMapType = isCoiRoute ? MAP_TYPES.COMMUNITY : undefined;
   const [availableMaps, setAvailableMaps] = useState<DistrictrMap[] | undefined>(undefined);
   const [mapsError, setMapsError] = useState<string>();
   const [selectionError, setSelectionError] = useState<string>();

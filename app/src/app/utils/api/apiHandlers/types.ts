@@ -56,6 +56,8 @@ export interface DistrictrMap {
   tiles_s3_path: string | null;
   num_districts: number | null;
   map_type: MapType;
+  /** Block-ID prefixes that cover the module; a block belongs only if its ID starts with one. */
+  extent_geoid_prefixes?: string[] | null;
 }
 
 export interface StatusObject {
