@@ -1,8 +1,9 @@
 'use client';
 import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Box, Button, Flex, IconButton, Text, Tooltip} from '@radix-ui/themes';
+import {Box, Button, DropdownMenu, Flex, IconButton, Text, Tooltip} from '@radix-ui/themes';
 import {
   ChevronRightIcon,
+  DotsHorizontalIcon,
   EyeNoneIcon,
   EyeOpenIcon,
   LockClosedIcon,
@@ -40,14 +41,16 @@ import {zoomToBounds} from '@utils/map/fitBounds';
 
 const POP_COL_WIDTH = 76;
 const DEV_COL_WIDTH = 76;
-// Width of the rows' Super Draw icon cluster (focus, zoom, comment, lock),
-// shared by the header strip so its x-scale matches the bars'. The four ghost
-// buttons and their trailing space render about 96px wide: the zoom button
-// adds the focus button's 23px plus a 4px gap.
-const ICONS_WIDTH = 99;
-// Extra space after the focus and zoom buttons, so they don't crowd each other
-// or the comment button.
+// Width of the rows' Super Draw status icons (comment, lock), shared by the
+// header strip so its x-scale matches the bars'.
+const ICONS_WIDTH = 45;
+// The focus mark's slot (its 23px button, trail and gap), ahead of the status
+// icons while any district is focused.
+const FOCUS_SLOT = 27;
+// Extra space after the focus mark, so it doesn't crowd the comment button.
 const FOCUS_TRAIL = 4;
+// The row's trailing "more actions" menu (zoom, focus).
+const MENU_COL_WIDTH = 24;
 // ZoneDescriptionPopover's trigger carries mr-2 (8px); the header's invisible
 // twin copies it so the lock-all sits over the rows' locks.
 const TWIN_TRAIL = 8;
@@ -282,11 +285,15 @@ export const DistrictMeters = () => {
     </HelpTip>
   );
 
-  // Unfocused districts' focus buttons stay hidden until the row is hovered or
-  // focused (opacity, not visibility, so they remain focusable); rows carry the
-  // `group` class.
-  // Holds the focus button's place, so the icons stay aligned: in iconHeader,
-  // and in the rows while the districtFocus flag is off.
+  // Row controls split by kind. Status toggles a row shows at a glance (focus,
+  // comment, lock) sit right after the label; actions (zoom, focus) live in a
+  // trailing "more actions" menu, like a list row's overflow menu.
+  //
+  // The focus mark's column appears only while some district is focused (the
+  // focus line atop the table appears with it). Focused rows show the filled
+  // mark, which unfocuses on click; the rest hold its place with this twin, as
+  // does iconHeader.
+  const showFocusCol = focusedZones.length > 0;
   const focusTwin = (
     <IconButton
       variant="ghost"
@@ -298,25 +305,19 @@ export const DistrictMeters = () => {
       <FocusIcon />
     </IconButton>
   );
-  const focusButton = (zone: number) => {
-    const focused = focusedZones.includes(zone);
-    if (!focusFlag) return focusTwin;
+  const focusMark = (zone: number) => {
+    if (!focusedZones.includes(zone)) return focusTwin;
     return (
-      <HelpTip tip="districtFocus" text={focused ? 'Remove this district from focus.' : undefined}>
+      <HelpTip tip="districtFocus" text="Remove this district from focus.">
         <IconButton
           onClick={() => toggleFocusedZone(zone)}
           variant="ghost"
           size="1"
-          aria-pressed={focused}
-          aria-label={`Focus district ${getZoneLabel(zone)}`}
-          className={
-            focused
-              ? undefined
-              : 'opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100'
-          }
+          aria-pressed
+          aria-label={`Remove district ${getZoneLabel(zone)} from focus`}
           style={{marginRight: FOCUS_TRAIL}}
         >
-          <FocusIcon filled={focused} />
+          <FocusIcon filled />
         </IconButton>
       </HelpTip>
     );
@@ -339,26 +340,55 @@ export const DistrictMeters = () => {
       geoIds: extent.geoIds,
     });
   };
-  // Hidden until the row is hovered or focused, like an unfocused district's
-  // focus button; disabled while the district has nothing to zoom to.
-  const zoomButton = (zone: number, label: string) => (
-    <Tooltip delayDuration={HELP_TIP_HOVER_DELAY} content={`Zoom to district ${label}`}>
-      <IconButton
-        onClick={() => zoomToDistrict(zone)}
-        variant="ghost"
-        size="1"
-        disabled={!startedData.some(d => d.zone === zone)}
-        aria-label={`Zoom to district ${label}`}
-        className="opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100"
-        style={{marginRight: FOCUS_TRAIL}}
+  // The row's trailing menu. Its trigger is hidden until the row is hovered or
+  // holds focus (opacity, so it stays focusable), and while open. The wrapper
+  // stops clicks, the portaled menu's included, from re-selecting the row.
+  const rowMenu = (zone: number) => {
+    const label = getZoneLabel(zone);
+    const focused = focusedZones.includes(zone);
+    return (
+      <Flex
+        align="center"
+        justify="end"
+        flexShrink="0"
+        style={{width: MENU_COL_WIDTH}}
+        onClick={e => e.stopPropagation()}
       >
-        <ZoomInIcon />
-      </IconButton>
-    </Tooltip>
-  );
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <IconButton
+              variant="ghost"
+              size="1"
+              color="gray"
+              aria-label={`More actions for district ${label}`}
+              className="opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
+            >
+              <DotsHorizontalIcon />
+            </IconButton>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content size="1" align="end">
+            <DropdownMenu.Item
+              disabled={!startedData.some(d => d.zone === zone)}
+              onSelect={() => zoomToDistrict(zone)}
+            >
+              <ZoomInIcon />
+              Zoom to district
+            </DropdownMenu.Item>
+            {focusFlag && (
+              <DropdownMenu.Item onSelect={() => toggleFocusedZone(zone)}>
+                <FocusIcon filled={!focused} />
+                {focused ? 'Remove from focus' : 'Focus district'}
+              </DropdownMenu.Item>
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      </Flex>
+    );
+  };
 
-  // A row's Super Draw icons (focus, zoom, comment, lock), right after the
-  // label. Icons manage their own interactions; clicks don't re-select the row.
+  // A row's Super Draw status icons (focus mark, comment, lock), right after
+  // the label. Icons manage their own interactions; clicks don't re-select the
+  // row.
   const rowIcons = (zone: number) => {
     const locked = lockPaintedAreas.includes(zone);
     const label = getZoneLabel(zone);
@@ -367,11 +397,10 @@ export const DistrictMeters = () => {
         align="center"
         gap="1"
         flexShrink="0"
-        style={{width: ICONS_WIDTH}}
+        style={{width: ICONS_WIDTH + (showFocusCol ? FOCUS_SLOT : 0)}}
         onClick={e => e.stopPropagation()}
       >
-        {focusButton(zone)}
-        {zoomButton(zone, label)}
+        {showFocusCol && focusMark(zone)}
         <ZoneDescriptionPopover zone={zone} color={getZoneColor(zone)} />
         <Tooltip
           delayDuration={HELP_TIP_HOVER_DELAY}
@@ -395,14 +424,16 @@ export const DistrictMeters = () => {
     );
   };
 
-  // Header over rowIcons: invisible twins of the focus, zoom and comment
-  // buttons, then the lock-all, so it lands directly above the rows' locks
-  // (ghost-margin quirks included). The zoom button matches the focus button's
-  // size and trail, so the focus twin stands in for both.
+  // Header over rowIcons: invisible twins of the focus mark (while shown) and
+  // the comment button, then the lock-all, so it lands directly above the
+  // rows' locks (ghost-margin quirks included).
   const iconHeader = (
-    <Flex align="center" gap="1" style={{width: ICONS_WIDTH, flexShrink: 0}}>
-      {focusTwin}
-      {focusTwin}
+    <Flex
+      align="center"
+      gap="1"
+      style={{width: ICONS_WIDTH + (showFocusCol ? FOCUS_SLOT : 0), flexShrink: 0}}
+    >
+      {showFocusCol && focusTwin}
       <IconButton
         variant="ghost"
         size="1"
@@ -570,6 +601,7 @@ export const DistrictMeters = () => {
             >
               Deviation
             </Text>
+            {showRowIcons && <Box style={{width: MENU_COL_WIDTH, flexShrink: 0}} />}
           </Flex>
           <ConditionalScrollArea shouldUseScrollableRows={rowsScroll} maxHeight="60vh">
             <Flex direction="column" gap="0">
@@ -620,7 +652,8 @@ export const DistrictMeters = () => {
                         style={{...NUM_CELL_STYLE, maxWidth: labelColWidth}}
                       />
                     </Flex>
-                    {/* Focus, comment and per-district lock are Super Draw features. */}
+                    {/* Focus, comment, per-district lock and the row menu are
+                        Super Draw features. */}
                     {showRowIcons && rowIcons(d.zone)}
                     {showCommentCol && (
                       <Flex
@@ -781,6 +814,7 @@ export const DistrictMeters = () => {
                           ideal restated as a negative; leave it blank. */}
                       {population > 0 && deviation !== undefined ? signedNumber(deviation) : '—'}
                     </Text>
+                    {showRowIcons && rowMenu(d.zone)}
                   </Flex>
                 );
               })}
