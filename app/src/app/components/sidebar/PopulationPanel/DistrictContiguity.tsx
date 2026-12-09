@@ -9,7 +9,7 @@ import {
 } from '@radix-ui/react-icons';
 import {queryOptions, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useMapStore} from '@store/mapStore';
-import {useAssignmentsStore, type ZoneAssignmentsMap} from '@store/assignmentsStore';
+import {useAssignmentsStore} from '@store/assignmentsStore';
 import {useMapSaveStatus} from '@/app/hooks/useMapSaveStatus';
 import {contiguityQueryKey, getContiguity} from '@utils/api/apiHandlers/getContiguity';
 import {getZoneConnectedComponentBBoxes} from '@utils/api/apiHandlers/getZoneConnectedComponentBBoxes';
@@ -18,22 +18,7 @@ import {zoomToBounds} from '@utils/map/fitBounds';
 import {ACCESS_STATES} from '@constants/document/state';
 import {getFeatureBounds} from '../MapValidation/ZoomToFeature';
 import {HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
-
-/** Districts whose units differ between two assignment maps. */
-export const changedZones = (before: ZoneAssignmentsMap, after: ZoneAssignmentsMap) => {
-  const zones = new Set<number>();
-  if (before === after) return zones;
-  after.forEach((zone, geoid) => {
-    const was = before.get(geoid) ?? null;
-    if (was === zone) return;
-    if (zone !== null) zones.add(zone);
-    if (was !== null) zones.add(was);
-  });
-  before.forEach((was, geoid) => {
-    if (was !== null && !after.has(geoid)) zones.add(was);
-  });
-  return zones;
-};
+import {touchedZones} from '@utils/map/touchedZones';
 
 const pieceName = (index: number) => (index === 0 ? 'Largest piece' : `Piece ${index + 1}`);
 
@@ -66,8 +51,9 @@ const piecesQuery = (mapDocument: DocumentObject | null, zone: number) =>
  *
  * Contiguity shares one cache entry (contiguityQueryKey) with the validation
  * panel and the draft-status helper. The key turns over with the document's
- * updated_at, so the check runs once per save; between saves the verdicts of
- * districts edited since are marked stale rather than refetched.
+ * updated_at, so the check runs once per save (and comes back with the save
+ * itself; see putUpdateAssignmentsAndVerify). Between saves a district's
+ * verdict is marked stale once a unit has entered or left it.
  */
 export const useDistrictContiguity = (enabled: boolean) => {
   const mapDocument = useMapStore(state => state.mapDocument);
@@ -92,29 +78,36 @@ export const useDistrictContiguity = (enabled: boolean) => {
   // a viewer's map can't be out of date with itself.
   const {isOutdated, save} = useMapSaveStatus();
   const isReadOnly = useMapStore(state => state.mapStatus?.access) === ACCESS_STATES.READ;
-
-  // Only districts whose units changed since the verdicts were checked go stale.
-  // In memory while in sync is what the server has for that save.
+  const outdated = isOutdated && !isReadOnly;
+  // The districts whose units changed since the plan the verdicts are about.
+  // Recomputed when the plan changes (an ingest, undo, break or heal), not per
+  // pointer move. Without that plan (loaded with local edits, or still showing
+  // the previous version's verdicts while the next loads), all are stale.
   const zoneAssignments = useAssignmentsStore(state => state.zoneAssignments);
-  const synced = useRef<{updatedAt?: string; assignments?: ZoneAssignmentsMap}>({});
-  if (!isOutdated)
-    synced.current = {updatedAt: mapDocument?.updated_at, assignments: zoneAssignments};
-  // What the shown verdicts were checked against; kept through a recheck's
-  // placeholder. Unknown if this tab never held that save in sync (loaded with
-  // unsaved edits), and then every district goes stale on any edit.
-  const checked = useRef<ZoneAssignmentsMap>();
-  if (contiguity && !isPlaceholderData) {
-    checked.current =
-      synced.current.updatedAt === mapDocument?.updated_at ? synced.current.assignments : undefined;
-  }
-  const baseline = checked.current;
-  // ponytail: O(units) diff per edit, as ingestAccumulatedAssignments' own Map copy.
-  const changed = useMemo(
-    () => (enabled && baseline ? changedZones(baseline, zoneAssignments) : null),
-    [enabled, baseline, zoneAssignments]
+  const childToParent = useAssignmentsStore(state => state.childToParent);
+  const checkedPlan = useAssignmentsStore(state => state.checkedPlan);
+  const touched = useMemo(
+    () =>
+      enabled &&
+      outdated &&
+      !isPlaceholderData &&
+      checkedPlan &&
+      checkedPlan.documentId === mapDocument?.document_id &&
+      checkedPlan.updatedAt === mapDocument?.updated_at
+        ? touchedZones(checkedPlan, {zoneAssignments, childToParent})
+        : null,
+    [
+      enabled,
+      outdated,
+      isPlaceholderData,
+      checkedPlan,
+      mapDocument?.document_id,
+      mapDocument?.updated_at,
+      zoneAssignments,
+      childToParent,
+    ]
   );
-  const isStale = (zone: number) => !isReadOnly && (changed ? changed.has(zone) : isOutdated);
-  const anyStale = !isReadOnly && (changed ? changed.size > 0 : isOutdated);
+  const isStale = (zone: number) => outdated && (!touched || touched.has(zone));
 
   // Zoom to one piece of a non-contiguous district (see PieceMenu).
   const queryClient = useQueryClient();
@@ -137,8 +130,9 @@ export const useDistrictContiguity = (enabled: boolean) => {
   return {
     components,
     isFetching,
+    /** Whether any district's verdict is stale. */
+    anyStale: outdated && (!touched || touched.size > 0),
     isStale,
-    anyStale,
     save,
     error: contiguity?.ok === false ? contiguity.error.detail : null,
     zoomToPiece,
