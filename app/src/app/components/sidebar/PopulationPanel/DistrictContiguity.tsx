@@ -131,7 +131,7 @@ export const useDistrictContiguity = (enabled: boolean) => {
     components,
     isFetching,
     /** Whether any district's verdict is stale. */
-    stale: outdated && (!touched || touched.size > 0),
+    anyStale: outdated && (!touched || touched.size > 0),
     isStale,
     save,
     error: contiguity?.ok === false ? contiguity.error.detail : null,
@@ -151,8 +151,8 @@ const TRUNCATE: React.CSSProperties = {
 };
 
 /** A row's verdict, in the bar's place: an icon and text, so it doesn't rest
- * on color alone. Grey with a question mark while unsaved edits to this
- * district make it stale, dimmed while a post-save recheck is in flight. A
+ * on color alone. Grey with a question mark while the district has edits the
+ * verdict predates, dimmed while their post-save recheck is in flight. A
  * non-contiguous district's verdict opens the list of its pieces. */
 export const ContiguityCell: React.FC<{
   zone: number;
@@ -167,7 +167,7 @@ export const ContiguityCell: React.FC<{
       align="center"
       gap="2"
       minWidth="0"
-      style={{opacity: isFetching ? 0.5 : 1, overflowX: 'clip'}}
+      style={{opacity: isFetching && stale ? 0.5 : 1, overflowX: 'clip'}}
     >
       {pieces === undefined ? (
         <Text size="2" color="gray">
@@ -282,12 +282,12 @@ const PieceMenu: React.FC<{
 
 /** Under the rows: why the verdicts are stale, or why there are none. */
 export const ContiguityNotes: React.FC<{contiguity: DistrictContiguity}> = ({
-  contiguity: {stale, save, error},
+  contiguity: {anyStale, save, error},
 }) => (
   <>
-    {stale && (
+    {anyStale && (
       <Text size="1" color="gray" mx="2" mt="1">
-        Contiguity is from the last save; newer edits aren&apos;t checked yet.{' '}
+        Grey verdicts are from the last save; districts edited since aren&apos;t checked yet.{' '}
         {/* The topbar cloud button's save. */}
         <button
           type="button"

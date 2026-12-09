@@ -31,7 +31,9 @@ export const AnimatedCollapse: React.FC<{open: boolean; children: React.ReactNod
         transitionDuration: `${COLLAPSE_DURATION_MS}ms`,
       }}
     >
-      <div className="min-h-0 overflow-hidden">{mounted ? children : null}</div>
+      {/* clip, not hidden: hidden would make this the scroll container that
+          sticky children (the population header) stick to. */}
+      <div className="min-h-0 overflow-clip">{mounted ? children : null}</div>
     </div>
   );
 };
