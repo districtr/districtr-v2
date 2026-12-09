@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
-import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, syncBlockViewAfterUndoRedo, useMapStore} from './mapStore';
 import {useAssignmentsStore} from './assignmentsStore';
 import {useMapControlsStore} from './mapControlsStore';
 import {idb} from '../utils/idb/idb';
@@ -203,5 +203,96 @@ describe('healing before a save', () => {
     healBlockViewParentsBeforeSave();
     expect(broken().has('B')).toBe(true);
     expect(useAssignmentsStore.getState().accumulatedAssignments.size).toBe(1);
+  });
+});
+
+describe('undo and redo around a session', () => {
+  const undo = () => {
+    useAssignmentsStore.temporal.getState().undo();
+    syncBlockViewAfterUndoRedo();
+  };
+  const redo = () => {
+    useAssignmentsStore.temporal.getState().redo();
+    syncBlockViewAfterUndoRedo();
+  };
+  // What handleShatter does: tracking off, break the unit, open it.
+  const breakUnit = async (id: string) => {
+    const s = useAssignmentsStore.getState();
+    const kids = parentToChild().get(id)!;
+    const zoneAssignments = new Map(s.zoneAssignments);
+    kids.forEach(kid => zoneAssignments.set(kid, s.zoneAssignments.get(id)!));
+    zoneAssignments.delete(id);
+    temporalManager.pause(MAP_MODES.DISTRICTS);
+    s.setShatterState({
+      shatterIds: {
+        parents: new Set([...s.shatterIds.parents, id]),
+        children: new Set([...s.shatterIds.children, ...kids]),
+      },
+      parentToChild: new Map(s.parentToChild).set(id, new Set(kids)),
+      childToParent: new Map([...s.childToParent, ...[...kids].map(kid => [kid, id] as const)]),
+      zoneAssignments,
+    });
+    await useMapStore.getState().enterBlockView(id);
+  };
+  // History skips an edit with the same timestamp as the last one.
+  const paintLater = async (id: string, zone: number) => {
+    await Bun.sleep(2);
+    paint(id, zone);
+  };
+
+  beforeEach(() => {
+    useAssignmentsStore.setState({
+      zoneAssignments: new Map([
+        ['A', 1],
+        ['B', 1],
+      ]),
+      shatterIds: {parents: new Set(), children: new Set()},
+      parentToChild: new Map(),
+      childToParent: new Map(),
+    });
+    temporalManager.clear(MAP_MODES.DISTRICTS);
+  });
+
+  test("undoing the open unit's break leaves block view; redo still works", async () => {
+    await breakUnit('A');
+    await paintLater('a1', 2);
+    await breakUnit('B');
+
+    undo();
+    expect(broken().size).toBe(0);
+    expect(useMapStore.getState().captiveIds.size).toBe(0);
+    expect(useMapControlsStore.getState().mapOptions.mode).toBe('default');
+    expect(useAssignmentsStore.temporal.getState().isTracking).toBe(true);
+
+    redo();
+    expect([...broken()]).toEqual(['A']);
+    expect(useAssignmentsStore.getState().zoneAssignments.get('a1')).toBe(2);
+  });
+
+  test('undo inside the open unit keeps block view', async () => {
+    await breakUnit('A');
+    await paintLater('a1', 2);
+    await paintLater('a2', 2);
+
+    undo();
+    expect([...useMapStore.getState().captiveIds]).toEqual(['a1', 'a2']);
+    expect(useAssignmentsStore.getState().zoneAssignments.get('a2')).toBe(1);
+  });
+
+  test('undo back to a unit a session left uniform heals it; redo still works', async () => {
+    await breakUnit('A');
+    await paintLater('a1', 1);
+    await breakUnit('B');
+    await paintLater('b2', 2);
+    useMapStore.getState().exitBlockView();
+    expect([...broken()]).toEqual(['B']);
+
+    // Back to before B's break: A broken, all district 1.
+    undo();
+    expect(broken().size).toBe(0);
+    expect(useAssignmentsStore.getState().zoneAssignments.get('A')).toBe(1);
+
+    redo();
+    expect([...broken()]).toEqual(['B']);
   });
 });

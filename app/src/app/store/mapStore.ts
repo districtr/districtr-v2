@@ -377,26 +377,53 @@ export const healBlockViewParentsBeforeSave = () => {
   if (isCoi) {
     useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities(parentIds);
   } else {
-    const {zoneAssignments, parentToChild, pendingShatterUndoState} =
-      useAssignmentsStore.getState();
-    // The district heal writes a new timestamp even when nothing heals, so pass it only
-    // units that will.
-    const healable = new Set(
-      Array.from(parentIds).filter(id => {
-        const children = parentToChild.get(id);
-        return !!children?.size && checkIfSameZone(children, zoneAssignments).shouldHeal;
-      })
-    );
-    if (!healable.size) return;
-    useAssignmentsStore
-      .getState()
-      .healParentsIfAllChildrenInSameZone({_parentIds: healable}, 'state');
+    const {pendingShatterUndoState} = useAssignmentsStore.getState();
+    if (!healSameZoneParents(parentIds)) return;
     // The heal clears the session's pending undo snapshot; keep it so undo still
     // returns to before the session's first break.
     useAssignmentsStore.setState({pendingShatterUndoState});
   }
   const {parents} = store.getState().shatterIds;
   parentIds.forEach(id => !parents.has(id) && blockViewParents.delete(id));
+};
+
+// The district heal writes a new timestamp even when nothing heals, so pass it only
+// units that will. Returns whether any did.
+const healSameZoneParents = (parentIds: Iterable<string>) => {
+  const {zoneAssignments, parentToChild} = useAssignmentsStore.getState();
+  const healable = new Set(
+    Array.from(parentIds).filter(id => {
+      const children = parentToChild.get(id);
+      return !!children?.size && checkIfSameZone(children, zoneAssignments).shouldHeal;
+    })
+  );
+  if (!healable.size) return false;
+  useAssignmentsStore
+    .getState()
+    .healParentsIfAllChildrenInSameZone({_parentIds: healable}, 'state');
+  return true;
+};
+
+/**
+ * Undo/redo restores assignments but not block view, and can land where it no longer
+ * fits: the open unit's break undone (block view would trap paint on blocks that are
+ * gone), or, outside block view, a unit a session left broken with all its blocks in one
+ * zone. Leaves block view for the first and heals the second. Heals record no undo step,
+ * so redo still works.
+ */
+export const syncBlockViewAfterUndoRedo = () => {
+  const {focusFeatures, exitBlockView} = useMapStore.getState();
+  const openParentId = focusFeatures[0]?.id?.toString();
+  const isCoi = useMapControlsStore.getState().mapMode === MAP_MODES.COI;
+  const store = isCoi ? useCoiAssignmentsStore : useAssignmentsStore;
+  const {parents} = store.getState().shatterIds;
+  if (openParentId) {
+    if (!parents.has(openParentId)) exitBlockView();
+  } else if (isCoi) {
+    useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities();
+  } else {
+    healSameZoneParents(parents);
+  }
 };
 
 const initialLoadingState =
@@ -1542,7 +1569,6 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       });
       // Break stays armed so the user can pick a different unit, and Paint or
       // Erase stay so a click outside the unit moves on to the clicked one.
-      // Other entry points (context menu) paint.
       const {activeTool} = useMapControlsStore.getState();
       if (
         activeTool !== ACTIVE_TOOLS.SHATTER &&

@@ -154,12 +154,14 @@ export const PopulationPanel = () => {
       gap="0"
       direction="column"
       // Flat rows (stacked layout) must not be capped, or AnimatedCollapse's
-      // overflow-hidden clips the districts past 80vh.
+      // overflow-hidden clips the districts past 80vh. Clip, not hidden, here
+      // too: hidden would make this the meters' sticky header's scroll
+      // container, so its sidebar-strip offset would push it onto the rows.
       style={
         flatRows
           ? undefined
           : shouldUseScrollableRows
-            ? {maxHeight: '80vh', overflow: 'hidden'}
+            ? {maxHeight: '80vh', overflow: 'clip'}
             : {maxHeight: '80vh'}
       }
     >
