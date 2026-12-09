@@ -26,6 +26,7 @@ import {
   INTERACTIVE_LAYERS,
   CANONICAL_LAYER_IDS,
   COUNTY_SOURCE_ID,
+  BLOCK_SOURCE_ID,
 } from '@constants/map/layerIds';
 import {ACTIVE_TOOLS, type ActiveTool} from '@constants/map/tools';
 import {ResetMapSelectState} from '@utils/events/handlers';
@@ -33,7 +34,12 @@ import GeometryWorker from '../GeometryWorker';
 import {throttle} from 'lodash';
 import {useTooltipStore} from '@/app/store/tooltipStore';
 import {useAssignmentsStore} from '@/app/store/assignmentsStore';
+import {useCoiAssignmentsStore} from '@/app/store/coiAssignmentsStore';
+import {useToolbarStore} from '@/app/store/toolbarStore';
 import {setHoverFeatures} from '../map/hoverFeatures';
+import {filterFeatures} from '../map/filterFeatures';
+import {getBreakTarget} from '../map/breakTarget';
+import {MAP_MODES} from '@constants/map/mode';
 import {RENDERING_STATES} from '@constants/map/renderingState';
 import {isBlocksTilesUrl} from '@constants/map/sources';
 import {ACCESS_STATES} from '@constants/document/state';
@@ -116,23 +122,110 @@ if (typeof module !== 'undefined' && (module as any).hot) {
 }
 
 /**
- * Break the clicked unit. From inside block view this jumps: the current unit
- * is exited (healing if its blocks share one zone) and the clicked one broken.
+ * Break the clicked unit, or reopen it if it's already broken (the click is on
+ * one of its blocks). From inside block view this jumps, leaving the current
+ * unit broken: the units opened in one session heal together on exit
+ * (exitBlockView), and those left behind at the next save. Returns whether the
+ * click picked a unit.
  */
-export const breakUnit = (
-  features: MapGeoJSONFeature[],
-  mapRef: (MapLayerMouseEvent | MapLayerTouchEvent)['target']
-) => {
+export const breakUnit = (features: MapGeoJSONFeature[]) => {
   const mapStore = useMapStore.getState();
-  if (!mapStore.captiveIds.size) return mapStore.handleShatter(features);
-  // handleShatter bails while locked; don't leave the current unit for nothing.
-  if (mapStore.mapLock) return;
-  mapStore.exitBlockView();
-  // The heal in exitBlockView re-renders shatter state, and that render clears
-  // mapLock (mapRenderSubs.renderShatter). Break the next unit after it so its
-  // lock holds through the fetch — otherwise stray clicks paint whole units.
-  mapRef.once('render', () => useMapStore.getState().handleShatter(features));
-  mapRef.triggerRepaint();
+  const {childToParent} =
+    useMapControlsStore.getState().mapMode === MAP_MODES.COI
+      ? useCoiAssignmentsStore.getState()
+      : useAssignmentsStore.getState();
+  const target = getBreakTarget(features, childToParent, mapStore.focusFeatures[0]?.id?.toString());
+  if (!target) return false;
+  if ('units' in target) {
+    mapStore.handleShatter(target.units);
+  } else if (!mapStore.mapLock) {
+    // Reopening needs no fetch, but a break in flight still holds the map.
+    mapStore.enterBlockView(target.parentId);
+  }
+  return true;
+};
+
+/**
+ * In block view with Paint or Erase, the units and blocks under the pointer that a
+ * click could move to, or undefined outside that state. Broken units drop out of the
+ * unit layer here (filterFeatures skips parents that have blocks), so they're picked
+ * by their blocks. Same filtering as picking a unit to break: not the brush's
+ * paint-over or locked-zone rules (activeTool is Paint here), only units and blocks
+ * in locked zones.
+ */
+const blockViewJumpCandidates = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+  const {activeTool, mapOptions} = useMapControlsStore.getState();
+  if (
+    (activeTool !== ACTIVE_TOOLS.BRUSH && activeTool !== ACTIVE_TOOLS.ERASER) ||
+    !useMapStore.getState().captiveIds.size
+  ) {
+    return undefined;
+  }
+  const lockedAreas = useToolbarStore.getState().superDraw ? mapOptions.lockPaintedAreas : [];
+  const {zoneAssignments} = useAssignmentsStore.getState();
+  return filterFeatures({
+    _features: e.target.queryRenderedFeatures(e.point, {
+      layers: [BLOCK_HOVER_LAYER_ID, BLOCK_HOVER_LAYER_ID_CHILD],
+    }),
+    allowOutsideCaptiveIds: true,
+    filterLocked: false,
+    additionalFilters: [
+      f => !lockedAreas.includes(zoneAssignments.get(f.id?.toString() || '') ?? null),
+    ],
+  });
+};
+
+/**
+ * In block view, a Paint or Erase click outside the unit's blocks moves to
+ * the clicked unit instead: it breaks an unbroken one, or reopens a broken
+ * one, with the tool kept. Returns whether it did.
+ */
+export const breakClickedUnitFromBlockView = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+  const units = blockViewJumpCandidates(e);
+  return units ? breakUnit(units) : false;
+};
+
+/**
+ * The unit a click at the pointer would break or move to, to highlight instead of the
+ * brush footprint: with Break, picked as its click picks (handleMapClick); with Paint or
+ * Erase in block view, as breakClickedUnitFromBlockView picks, where it also sets a
+ * crosshair (Break's comes from the container's cursor-shatter class). Using the
+ * clicks' own rules keeps the highlight and the click in agreement. With Paint or Erase,
+ * null (the brush's own hover applies) during a stroke or where a click would paint.
+ */
+export const breakTargetHover = (
+  e: MapLayerMouseEvent | MapLayerTouchEvent
+): MapGeoJSONFeature[] | null => {
+  const {activeTool, paintFunction, isPainting, mapMode} = useMapControlsStore.getState();
+  const {focusFeatures, mapDocument} = useMapStore.getState();
+  const isBreak = activeTool === ACTIVE_TOOLS.SHATTER;
+  const units = isBreak
+    ? paintFunction(
+        e.target,
+        e,
+        0,
+        mapDocument?.child_layer
+          ? [BLOCK_HOVER_LAYER_ID, BLOCK_HOVER_LAYER_ID_CHILD]
+          : [BLOCK_HOVER_LAYER_ID]
+      )
+    : blockViewJumpCandidates(e);
+  const {childToParent} =
+    mapMode === MAP_MODES.COI ? useCoiAssignmentsStore.getState() : useAssignmentsStore.getState();
+  const target = units && getBreakTarget(units, childToParent, focusFeatures[0]?.id?.toString());
+  const canvas = e.target.getCanvas();
+  const cursor = !isBreak && target ? 'crosshair' : '';
+  if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+  if (!target || isPainting) return isBreak ? EMPTY_FEATURE_ARRAY : null;
+  if ('units' in target) return target.units;
+  // A broken unit lights up as its whole feature, not the block under the pointer.
+  return [
+    {
+      id: target.parentId,
+      source: BLOCK_SOURCE_ID,
+      sourceLayer: mapDocument?.parent_layer,
+      properties: {},
+    } as unknown as MapGeoJSONFeature,
+  ];
 };
 
 export const handleFeatureSelection = (
@@ -147,8 +240,8 @@ export const handleFeatureSelection = (
   switch (activeTool) {
     case ACTIVE_TOOLS.SHATTER:
       const documentId = mapStore.mapDocument?.document_id;
-      if (documentId && selectedFeatures?.length && mapRef) {
-        breakUnit(selectedFeatures, mapRef);
+      if (documentId && selectedFeatures?.length) {
+        breakUnit(selectedFeatures);
       }
       return;
     case ACTIVE_TOOLS.BRUSH:
@@ -213,8 +306,17 @@ export const handleMapClick = throttle((e: MapLayerMouseEvent | MapLayerTouchEve
     }
     return;
   }
+  if (breakClickedUnitFromBlockView(e)) return;
   if (POINT_SELECT_TOOLS.includes(activeTool)) {
-    selectedFeatures = paintFunction(mapRef, e, 0, [BLOCK_HOVER_LAYER_ID]);
+    // Blocks too: a click on a broken unit's block reopens that unit.
+    selectedFeatures = paintFunction(
+      mapRef,
+      e,
+      0,
+      mapStore.mapDocument?.child_layer
+        ? [BLOCK_HOVER_LAYER_ID, BLOCK_HOVER_LAYER_ID_CHILD]
+        : [BLOCK_HOVER_LAYER_ID]
+    );
   } else if (AREA_SELECT_TOOLS.includes(activeTool)) {
     const paintLayers = getLayerIdsToPaint(mapStore.mapDocument?.child_layer, activeTool);
     // The inspector reads data everywhere, including locked areas.
@@ -346,6 +448,7 @@ export const handleMapMouseOut = (e: MapLayerMouseEvent | MapLayerTouchEvent) =>
 
 export const handleMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouchEvent) => {
   const mapRef = e.target;
+  const jumpHover = breakTargetHover(e);
   const mapStore = useMapStore.getState();
   const mapControls = useMapControlsStore.getState();
 
@@ -426,7 +529,7 @@ export const handleMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouc
   // Keep updating while painting too, so the brush footprint follows the
   // cursor during a drag instead of freezing at the mousedown spot.
   if (isBrushingTool && !isTouchEvent) {
-    setHoverFeatures(selectedFeatures || []);
+    setHoverFeatures(jumpHover ?? selectedFeatures ?? []);
   }
   const isMutationTool = activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER;
   if (
