@@ -30,6 +30,9 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const setMapOptions = useMapControlsStore(state => state.setMapOptions);
   const superDraw = useToolbarStore(state => state.superDraw);
+  // View and Evaluate draw whole districts with no per-unit assignments, so
+  // there are no unassigned units to highlight.
+  const isEditing = useMapControlsStore(state => state.isEditing);
   const variable = useDemographyStore(state => state.variable);
   const availableMapVariables = useDemographyStore(state => state.availableColumnSets.map);
 
@@ -68,7 +71,7 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
           name="districts"
           value={[
             mapOptions.showPaintedDistricts === true ? 'showPaintedDistricts' : '',
-            mapOptions.higlightUnassigned === true ? 'higlightUnassigned' : '',
+            isEditing && mapOptions.higlightUnassigned === true ? 'higlightUnassigned' : '',
             mapOptions.showPopulationNumbers === true ? 'showPopulationNumbers' : '',
             mapOptions.lockPaintedAreas.length ===
             (mapDocument?.num_districts ?? FALLBACK_NUM_DISTRICTS)
@@ -131,6 +134,7 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
           )}
           <CheckboxGroup.Item
             value="higlightUnassigned"
+            disabled={!isEditing}
             onClick={() =>
               setMapOptions({
                 higlightUnassigned: !mapOptions.higlightUnassigned,
