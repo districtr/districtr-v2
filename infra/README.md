@@ -123,7 +123,9 @@ overridden by setting the corresponding key.
 
 Five GitHub Actions workflows (`.github/workflows/`):
 
-- **AWS Infrastructure (Pulumi)** — `infra.yml`: `pulumi up` for the stack.
+- **AWS Infrastructure (Pulumi)** — `infra.yml`: `pulumi up --refresh` for the
+  stack, so resources deleted outside Pulumi are recreated (and console edits
+  reverted to the code). Run it by hand (workflow_dispatch) to repair drift.
 - **AWS Deploy API (Pulumi)** — `deploy-api.yml`: build → ECR → run alembic
   migrations as a one-off task (skipped when alembic, `requirements.txt`, and
   the Dockerfile are unchanged since the SHA in the SSM image tag; dispatch
@@ -149,11 +151,20 @@ Mechanics:
   writes the SHA to `/districtr/{stack}/meta/{backend,frontend,cms}-image-tag`,
   then `pulumi up` reads it. Set `backendImageTag` / `frontendImageTag` /
   `cmsImageTag` in stack config to pin or roll back (config overrides SSM).
+  A frontend tag gains a `-tiles-{hash}` suffix while the tile settings
+  (`TILES_WORKER_URL_*`, `TILES_SPLIT_*`) are set, since they are baked into
+  the build.
 - **Gating**: `infra.yml`/`deploy-*.yml` run only on `dev` / `main`. On push
   they require the repo variable `AWS_DEPLOY_DEV` / `AWS_DEPLOY_PROD` =
   `true`. The CMS prod deploy reads `AWS_DEPLOY_CMS_PROD` instead.
   `workflow_dispatch` runs on those branches without it. Other
   branches never run (and could not assume the deploy role regardless).
+- **The tile Worker is outside all of this.** Cloudflare builds and deploys
+  `tiles-worker/` itself, from `dev` and `main`, through its own connection to
+  the repository. No workflow here deploys it, `AWS_DEPLOY_*` does not gate it,
+  and clearing those variables does not freeze it: turn on "Disable builds" in
+  the Worker's settings in the Cloudflare dashboard instead. See
+  `tiles-worker/README.md` (Deploys, Rollback).
 - Per-workflow concurrency groups + state-lock retry let a push touching
   backend + app + infra run all three, serialized on the S3 state lock.
 
@@ -207,14 +218,18 @@ pulumi stack output --show-secrets      # incl. DATABASE_URL for manual DB acces
 ```
 
 - **Rollback**: set `backendImageTag` / `frontendImageTag` / `cmsImageTag` to a known-good SHA
-  and `pulumi up` (or re-run the deploy workflow for that SHA). ECR keeps the
+  and `pulumi up` (or re-run the deploy workflow for that SHA). A frontend image
+  built while the tile settings were set is tagged `{sha}-tiles-{hash}`: pin that
+  full tag, as listed in ECR. ECR keeps the
   last 20 images. An image rollback can't cross a migration that dropped
   something the old code reads; the Wagtail cutover's legacy-comment drop is
   one, and rolling it back means restoring the pre-deploy RDS snapshot
   (`docs/WAGTAIL-CUTOVER-FOLLOWUPS.md`). After a snapshot restore or a manual
   `alembic downgrade`, the next API deploy must be dispatched with
   `force_migrations`: the SSM tag still names the newer SHA, so the
-  migration check would otherwise skip.
+  migration check would otherwise skip. Maintenance mode lives in the
+  database too, so a restore switches it off: switch it back on in the CMS
+  first if the work isn't done.
 - **Secrets**: `pulumi config set --secret <key> <value>` then `pulumi up`; the
   encrypted value is committed to the stack YAML and lands in SSM.
 - **Database**: the password is Pulumi-generated; `pulumi stack output

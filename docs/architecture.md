@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Districtr v2 is a community redistricting platform that lets users draw and evaluate electoral district maps interactively in the browser. The system is a monorepo with five main components: the frontend, the backend, the Wagtail CMS, the data pipelines, and the infrastructure code.
+Districtr v2 is a community redistricting platform that lets users draw and evaluate electoral district maps interactively in the browser. The system is a monorepo with six main components: the frontend, the backend, the Wagtail CMS, the data pipelines, the infrastructure code, and the tile Worker.
 
 ## System Diagram
 
@@ -35,12 +35,12 @@ graph TD
     end
 
     subgraph API["FastAPI Backend"]
-        Endpoints["Assignments (COPY bulk) · Documents<br/>Contiguity · Submissions · District notes<br/>Exports · Share/Access Control · Admin ops"]
+        Endpoints["Assignments (jsonb) · Documents<br/>Contiguity · Submissions · District notes<br/>Exports · Share/Access Control · Admin ops"]
         Note["Does NOT serve tiles or demographic data"]
     end
 
     subgraph DB["PostgreSQL 15 + PostGIS 3.3"]
-        Tables["Assignments (plain tables) · PostGIS geometry<br/>Document schema · district_unions cache · UDFs (legacy)"]
+        Tables["Assignments (one jsonb row per plan) · PostGIS geometry<br/>Document schema · district_unions cache · UDFs (legacy)"]
     end
 
     P1 -->|upload| Tiles
@@ -69,7 +69,7 @@ graph TD
 
 ### Key wiring details
 
-- **Tiles & Parquet bypass the backend entirely.** The browser fetches PMTiles and Parquet directly from S3 CDN using HTTP range requests. The backend does not provide geospatial data directly, but it has a canonical copy of GerryDB data used to find missing assignments and perform other geospatial data validation steps.
+- **Tiles & Parquet bypass the backend entirely.** The browser fetches PMTiles and Parquet directly from S3 CDN using HTTP range requests. On a stack switched to the tile Worker, district tiles come from it as `z/x/y` tiles (see Production below). The backend does not provide geospatial data directly, but it has a canonical copy of GerryDB data used to find missing assignments and perform other geospatial data validation steps.
 - **No Next.js API proxy.** The browser makes direct CORS requests to FastAPI; gated endpoints take a stateless session token ([ADR 0049](adr/0049-waf-session-tokens.md)), not a user login.
 - **The public site has no sign-in.** The Wagtail admin is the only signed-in surface. The CMS mints short-lived RS256 JWTs in-process for its own calls to FastAPI, which verifies them against the CMS's `/.well-known/jwks.json` ([ADR 0055](adr/0055-cms-identity-provider.md)). Public pages fetch their content from the CMS's anonymous `/api/content/` JSON API.
 - **IndexedDB is a local draft cache**, not a sync layer. Debounced writes store in-progress assignments; the server remains source of truth via optimistic concurrency (`updated_at`).
@@ -120,14 +120,15 @@ IndexedDB serves as offline cache and conflict resolution source. Debounced writ
 |-------|---------|
 | `DistrictrMap` | Map metadata (slug, layers, tiles path, num_districts, visibility) |
 | `Document` | Map document instance (UUID, auto-increment public_id, metadata JSON) |
-| `Assignments` | Plain table: geo_id → zone mapping per document (LIST partitioning removed — was causing ACCESS EXCLUSIVE lock convoys) |
-| `CommunityAssignments` | Plain table: geo_id → community_id mapping (same departition as Assignments) |
+| `DocumentAssignments` | One row per document: `{geo_id: zone}` jsonb ([ADR 0068](adr/0068-jsonb-assignments-hash-checked-saves.md)) |
+| `Assignments` | Read-only view expanding `DocumentAssignments` to one row per unit; readers query this, writers never do |
+| `CommunityAssignments` | Plain table: geo_id → community_id mapping (LIST partitioning removed — was causing ACCESS EXCLUSIVE lock convoys) |
 | `DistrictUnions` | Per-zone cached geometry + demographic stats; `zone` and `geometry` nullable for the unassigned-totals row |
 | `GerryDBTable` | Reference to loaded geospatial data layers |
 
 ### Key API Patterns
 
-- **Bulk assignments**: `PUT /api/assignments` uses PostgreSQL COPY for performance with optimistic concurrency
+- **Saving assignments**: `PUT /api/assignments` takes the full plan, with optimistic concurrency; it returns a SHA-256 of the stored plan that the client checks instead of re-downloading
 - **Shatter operations**: `PATCH /api/assignments/{doc_id}/shatter` handles parent → child decomposition
 - **Contiguity**: Graph-based checking via `DualLevelGraph` (numpy/scipy `csgraph`, not NetworkX at runtime)
 - **Auth**: CMS-issued JWTs verified by scope against the CMS's JWKS ([ADR 0055](adr/0055-cms-identity-provider.md)); portal moderation scoped by the `teams` claim ([ADR 0057](adr/0057-roles-team-scoped-moderation.md)); Cloudflare Turnstile for public forms
@@ -135,8 +136,8 @@ IndexedDB serves as offline cache and conflict resolution source. Debounced writ
 ### Database Design
 
 - Schema isolation: `public` for maps/references, `document` schema for document-specific tables, `comments` for submissions and district notes. The Wagtail CMS owns the `admin` schema through Django migrations.
-- `document.assignments` and `document.community_assignments` are **plain tables**; the schema has no partitioned tables.
-- `document.district_unions` — per-zone cached geometry + demographic totals, rebuilt lazily on cache miss. Only zones whose membership changed on a save are evicted and rebuilt. `zone` and `geometry` are nullable to store an unassigned-totals row (zone = NULL).
+- `document.document_assignments` holds each plan as one jsonb row; `document.assignments` is a view over it. `document.community_assignments` is a plain table. The schema has no partitioned tables.
+- `document.district_unions` — per-zone cached geometry + demographic totals, rebuilt lazily on cache miss. Only zones whose membership changed on a save are evicted and rebuilt. The nightly pass also evicts every row of plans not built or read for two weeks (ADR 0069). `zone` and `geometry` are nullable to store an unassigned-totals row (zone = NULL).
 - `document.document` carries two staleness timestamps: `assignments_updated_at` (bumped when zone membership changes) and `stats_published_at` (stamped when the CDN object is published). `/stats` redirects public reads to S3 when `stats_published_at ≥ assignments_updated_at`.
 - `DistrictUnionsResponse.geometry` is `dict | None` — native JSON emitted by `ST_AsGeoJSON(…)::json`, not a serialized string.
 - PostGIS geometry columns for spatial queries
@@ -185,7 +186,7 @@ Docker Compose services: `db` (PostGIS), `backend` (Uvicorn), `frontend` (Bun de
 
 ### Production (AWS)
 
-ECS Fargate services (backend, frontend, CMS) behind an ALB, RDS PostGIS, images in ECR, secrets in SSM — two isolated Pulumi stacks (`dev`, `prod`). `infra/README.md` is the deep reference. Tilesets and Parquet are served from S3 / CloudFront.
+ECS Fargate services (backend, frontend, CMS) behind an ALB, RDS PostGIS, images in ECR, secrets in SSM — two isolated Pulumi stacks (`dev`, `prod`). `infra/README.md` is the deep reference. Tilesets and Parquet are served from S3 / CloudFront. District tilesets are the exception once a stack's `TILES_WORKER_URL_*` variable is set: `tiles-worker/`, a Cloudflare Worker, serves them from R2 as `z/x/y` tiles (see its README and [ADR 0070](adr/0070-district-tiles-from-cloudflare-worker.md)).
 
 ### CI/CD (GitHub Actions)
 
@@ -194,6 +195,7 @@ ECS Fargate services (backend, frontend, CMS) behind an ALB, RDS PostGIS, images
 - `test-backend.yml` - pytest against PostGIS on backend changes
 - `test-cms.yml` - CMS tests, `makemigrations --check`, and the mirror-drift check against a migrated backend schema
 - `test-app.yml` - frontend unit tests (`bun run test`) on `app/` changes
+- `test-tiles-worker.yml` - type-check and tests on `tiles-worker/` changes; Cloudflare deploys the Worker itself, not a workflow here
 
 ## Key Architectural Decisions
 

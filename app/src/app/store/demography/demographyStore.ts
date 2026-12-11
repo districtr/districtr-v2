@@ -232,7 +232,8 @@ export var useDemographyStore = create(
       } else {
         demographyService.update(result.columns, result.results, dataHash, get().coalitionGroups);
         // County brush's default (on for a blank multi-county map, off for a
-        // single-county map or one the user has already started painting) needs
+        // single-county map, a map whose unit ids carry no county FIPS, or one
+        // the user has already started painting) needs
         // the full unit universe, which only exists once demography data has
         // loaded — set once per document, not on every re-hash a shatter/unshatter
         // triggers, so it never overrides a choice made mid-session.
@@ -250,8 +251,13 @@ export var useDemographyStore = create(
             mapDocument.statefps?.length === 1 &&
             mapDocument.statefps[0] === CONNECTICUT_STATE_FIPS;
           const paintByCounty =
-            !isConnecticut && !hasAssignments && demographyService.spansMultipleCounties();
+            !isConnecticut &&
+            !hasAssignments &&
+            demographyService.spansMultipleCounties() &&
+            demographyService.hasCountyCodedIds();
           useMapControlsStore.getState().setMapOptions({paintByCounty});
+          // A blank map starts with the brush, not the hand.
+          if (!hasAssignments) useMapControlsStore.getState().startPainting();
           if (paintByCounty) {
             useMapControlsStore.getState().setPaintFunction(getFeaturesIntersectingCounties);
           }

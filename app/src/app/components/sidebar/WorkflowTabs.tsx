@@ -86,6 +86,9 @@ const MapLayersPanel: React.FC = () => {
   const demographicsColumnSets = useDemographicsColumnSets();
   return (
     <Flex direction="column" px="2">
+      <TabSection id="layers-options" label="Map options">
+        <ToolSettings inWorkflowTab />
+      </TabSection>
       <TabSection id="layers-boundaries" label="Boundaries and areas" helpTip="boundariesAndAreas">
         <OverlaysPanel />
       </TabSection>
@@ -105,9 +108,6 @@ const MapLayersPanel: React.FC = () => {
           />
         </TabSection>
       )}
-      <TabSection id="layers-options" label="Map options">
-        <ToolSettings inWorkflowTab />
-      </TabSection>
     </Flex>
   );
 };
@@ -201,6 +201,7 @@ export const WorkflowTabs: React.FC<{layoutToggle: React.ReactNode}> = ({layoutT
           // Sticky so long panels (the Stats tables) can't scroll the strip
           // out of reach.
           className="sticky top-0 z-10 border-b border-gray-200 py-2 bg-white overflow-x-auto"
+          data-sidebar-strip
         >
           {/* flex-1 spacers center the tabs while pinning the toggle right —
               the same spot it holds in the stacked header row. */}
@@ -246,6 +247,7 @@ export const WorkflowTabs: React.FC<{layoutToggle: React.ReactNode}> = ({layoutT
           <Flex
             justify="end"
             className="sticky top-0 z-10 border-b border-gray-200 py-2 pr-1 bg-white"
+            data-sidebar-strip
           >
             {layoutToggle}
           </Flex>

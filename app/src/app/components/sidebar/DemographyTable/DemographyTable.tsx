@@ -52,7 +52,7 @@ import {
 import {MAP_MODES} from '@constants/map/mode';
 import {PovSwitcher, type Pov} from '@components/Shared/PovSwitcher';
 import {ConditionalScrollArea} from '../ConditionalScrollArea';
-import {usePinnedFilter} from '../ShowAllDistrictsButton';
+import {useFocusFilter} from '../ShowAllDistrictsButton';
 import {getReadableTextColor} from '@/app/utils/colors';
 
 type ColumnConfig = {
@@ -170,7 +170,7 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
   const communities = useMapStore(state => state.communities);
   const numDistricts = useMapStore(state => state.mapDocument?.num_districts ?? 0);
   const zoneOrder = useZoneOrder();
-  const pinFilter = usePinnedFilter(numDistricts, singleZone == null && mapMode !== MAP_MODES.COI);
+  const focusFilter = useFocusFilter(numDistricts, singleZone == null && mapMode !== MAP_MODES.COI);
   const summaryStatConfig = summaryStatLabels.find(f => f.value === summaryType);
   const displayedStatLabels = summaryStatLabels.filter(f =>
     displayedColumnSets ? displayedColumnSets.includes(f.value) : true
@@ -227,24 +227,29 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
           summaryType,
           coalitionGroups,
         })
-      : undefined;
+      : isVoterHistory
+        ? (demographyService.universeTotals ?? undefined) // the whole map's two-party shares
+        : undefined;
 
   const baseRows: DemographyTableDataRow[] = (() => {
     if (singleZone != null) {
       const filtered = zoneData.filter(r => r.zone === singleZone);
       return [...filtered, ...(universeRow ? [universeRow] : [])];
     }
-    return [...zoneData, ...(universeRow ? [universeRow] : [])];
+    // The unassigned row (zone null) only once something is left unassigned:
+    // with every unit painted it has nothing to show.
+    const shown = zoneData.filter(r => r.zone != null || (r.total_pop_20 ?? 0) > 0);
+    return [...shown, ...(universeRow ? [universeRow] : [])];
   })();
 
   const compareDistricts = byZoneOrder(zoneOrder);
-  const rows = pinFilter.filter(baseRows).sort((a, b) => {
+  const rows = focusFilter.filter(baseRows).sort((a, b) => {
     const aIsUniverse = Boolean((a as Record<string, unknown>).__isUniverse) || a.zone === 0;
     const bIsUniverse = Boolean((b as Record<string, unknown>).__isUniverse) || b.zone === 0;
     if (aIsUniverse) return 1;
     if (bIsUniverse) return -1;
-    if (a.zone === undefined) return 1;
-    if (b.zone === undefined) return -1;
+    if (a.zone == null) return 1;
+    if (b.zone == null) return -1;
     if (mapMode === MAP_MODES.COI) {
       return compareCoiZonesByRenderOrder(a.zone as number, b.zone as number, communities);
     }
@@ -337,7 +342,7 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
           </Text>
         </Flex>
       )}
-      {pinFilter.line}
+      {focusFilter.line}
       {/* One row per district/community — scroll past ten, like the
           population panel. */}
       <ConditionalScrollArea shouldUseScrollableRows={rows.length > 10} maxHeight="60vh">
@@ -408,13 +413,9 @@ const DemographyTableBody: React.FC<DemographyTableBodyProps> = ({rows, ...props
           // Stable per-row key so React reconciles correctly when the rows
           // array is re-ordered (e.g., universe/unassigned swap). Array-index
           // keys would otherwise force re-mounts / miss updates. Unassigned
-          // (zone === undefined) and universe rows need distinct keys.
+          // (zone == null) and universe rows need distinct keys.
           key={
-            typeof row.zone === 'number'
-              ? row.zone
-              : row.zone === undefined
-                ? 'unassigned'
-                : 'universe'
+            typeof row.zone === 'number' ? row.zone : row.zone == null ? 'unassigned' : 'universe'
           }
           {...props}
           row={row}
@@ -439,7 +440,8 @@ const DemographyTableRow: React.FC<DemographyTableRowProps> = ({
   pov,
 }) => {
   const isUniverse = Boolean((row as Record<string, unknown>).__isUniverse) || row.zone === 0;
-  const isUnassigned = !isUniverse && row.zone === undefined;
+  // Unassigned is zone == null (null or undefined), never a district number.
+  const isUnassigned = !isUniverse && row.zone == null;
   const label = useZoneLabel((row.zone as number) ?? 0);
   const zoneName = isUniverse ? (
     'Overall'
