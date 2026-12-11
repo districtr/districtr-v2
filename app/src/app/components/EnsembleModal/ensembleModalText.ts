@@ -9,7 +9,8 @@
 export const ENSEMBLE_MODAL_TEXT = {
   title: 'About these plans',
   subtitle:
-    'Your plan is compared against {plans} plans drawn by a computer for the same map, using the {preset} recipe.',
+    'Your plan is compared with collections of plans drawn by a computer for the same map. This page shows one collection at a time.',
+  presetSelectLabel: 'Collection shown here:',
 
   methodologyHeading: 'How the plans are made',
   methodologyParagraphs: [
@@ -37,105 +38,23 @@ export const ENSEMBLE_MODAL_TEXT = {
   stepForwardLabel: '+1 step',
   stepLabel: 'Step {step}',
 
-  plansHeading: 'Individual plans',
+  plansHeading: 'A hundred plans at random',
   plansIntro:
-    'Read the scores of single plans: a random sample of 100 of the {plans} plans drawn by the {preset} recipe. Select any score to chart it below.',
-  plansAnotherSample: 'Another sample',
+    'The chain kept {stored} of its {plans} plans, chosen at random. Here are {count} of those {stored}. For each score, the black line is the histogram of these {count} plans and the coloured line is the histogram of all {plans} plans.',
+  plansAnotherSample: 'Draw another hundred',
   plansSampleCaption: 'Sampled plan {n} of {count}',
-  plansSampleNote: 'Step {step} of the chain; sample {sample} of {samples}.',
+  plansSampleNote: 'Plan {step} of the chain.',
   plansSliderLabel: 'Plan',
   plansLoading: 'Loading the sample…',
   plansFailed: 'The sampled plans are unavailable right now. The rest of this page still works.',
   planThumbnailAlt: 'Districts of the selected plan',
-  selectedPlanMarker: 'Selected plan',
-  sampleMarker: 'The 100 sampled plans',
-  sampleHover: '{share} of the sample',
-
-  partisanTableHeading: 'Election results and partisanship',
-  otherTableHeading: 'Competitiveness, splits and compactness',
-  typeColumn: 'Type',
-  scoreColumn: 'Score',
-  valueColumn: 'Value',
-
-  histogramHeading: 'Where the evaluated plan sits',
-  histogramIntro:
-    'Pick a metric here, or click any value in the tables above, to see where the evaluated plan sits. Each grey bar is the percent of the {plans} ensemble plans whose score falls in that range; the narrow bars are the same share among the 100 sampled plans above.',
-  thisPlanMarker: 'Evaluated plan',
-  axisLabel: 'Percent of plans',
-
-  jointHeading: 'Two metrics at once',
-  jointIntro:
-    'Each cell holds the share of the {plans} plans drawn by the {preset} recipe whose two scores fall in that cell; darker cells hold more plans.',
-  jointPairLabel: 'Pair of metrics',
-  jointPairOption: '{x} and {y}',
-  jointAxisElection: '{label} ({election})',
-  jointHover: '{x}: {xRange} · {y}: {yRange} · {share} of plans',
-  jointLegendFew: 'Fewer plans',
-  jointLegendMany: 'More plans (up to {share} per cell)',
-  jointLoading: 'Loading the pair…',
-
-  sliceSentence:
-    'Among the {plans} plans drawn by the {preset} recipe, {group} {measure}, {comparison}.',
-  sliceTenth: 'the tenth',
-  sliceShare: 'the {share} of plans',
-  sliceElection: ' in the {election} results',
-  sliceSame: 'the same as the rest',
-  sliceMore: '{delta} more than the rest',
-  sliceFewer: '{delta} fewer than the rest',
-  sliceHigher: '{delta} higher than the rest',
-  sliceLower: '{delta} lower than the rest',
-  slicePoints: '{delta} percentage points',
-  /** How the sentence names the plans that score best on the X series. */
-  sliceGroups: {
-    seats: 'with the most Democratic seats',
-    disproportionality: 'closest to proportional',
-    efficiency_gap: 'with the efficiency gap closest to zero',
-    mean_median: 'with the mean-median score closest to zero',
-    partisan_bias: 'with the partisan bias closest to zero',
-    eguia: 'with Eguia’s metric closest to zero',
-    n_dem_districts: 'with the most Democratic sweep districts',
-    n_rep_districts: 'with the most Republican sweep districts',
-    n_swing_districts: 'with the most swing districts',
-    n_competitive_contests: 'with the most competitive contests',
-    county_splits: 'with the fewest split counties',
-    county_pieces: 'with the fewest county pieces',
-    cut_edges: 'with the fewest cut edges',
-    polsby_popper_mean: 'with the highest mean Polsby-Popper score',
-    polsby_popper_min: 'with the highest lowest-district Polsby-Popper score',
-    polsby_popper_max: 'with the highest highest-district Polsby-Popper score',
-    reock_mean: 'with the highest mean Reock score',
-    reock_min: 'with the highest lowest-district Reock score',
-    reock_max: 'with the highest highest-district Reock score',
-  } as Record<string, string>,
-  /** How the sentence states a group's median on the Y series. */
-  sliceMeasures: {
-    seats: 'win a median of {value} Democratic seats',
-    disproportionality: 'have a median disproportionality of {value}',
-    efficiency_gap: 'have a median efficiency gap of {value}',
-    mean_median: 'have a median mean-median score of {value}',
-    partisan_bias: 'have a median partisan bias of {value}',
-    eguia: 'have a median Eguia’s metric of {value}',
-    n_dem_districts: 'have a median of {value} Democratic sweep districts',
-    n_rep_districts: 'have a median of {value} Republican sweep districts',
-    n_swing_districts: 'have a median of {value} swing districts',
-    n_competitive_contests: 'have a median of {value} competitive contests',
-    county_splits: 'split a median of {value} counties',
-    county_pieces: 'have a median of {value} county pieces',
-    cut_edges: 'have a median of {value} cut edges',
-    polsby_popper_mean: 'have a median mean Polsby-Popper score of {value}',
-    polsby_popper_min: 'have a median lowest-district Polsby-Popper score of {value}',
-    polsby_popper_max: 'have a median highest-district Polsby-Popper score of {value}',
-    reock_mean: 'have a median mean Reock score of {value}',
-    reock_min: 'have a median lowest-district Reock score of {value}',
-    reock_max: 'have a median highest-district Reock score of {value}',
-  } as Record<string, string>,
+  runSeries: 'All {plans} plans',
+  sampleSeries: 'These {count} plans',
+  thisPlanMarker: 'Your plan',
 
   loading: 'Loading the demonstration plans…',
   loadFailed:
     'The demonstration plans are unavailable right now. The rest of this page still works.',
-  summaryFailed: 'The ensemble statistics are unavailable right now. Try again in a moment.',
-  noPlanValue:
-    'Your plan’s own value for this metric is unavailable, so the chart shows the ensemble alone.',
   close: 'Close',
 } as const;
 

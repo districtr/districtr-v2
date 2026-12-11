@@ -56,7 +56,6 @@ export const EvalPanel: React.FC = () => {
   const hasMetrics = !!evaluation && Object.keys(evaluation).length > 0;
   const ensemble = useEnsembleReference(evaluation ?? NO_METRICS);
   const modalOpen = useEnsembleStore(state => state.modalOpen);
-  const modalMetric = useEnsembleStore(state => state.modalMetric);
   const setModalOpen = useEnsembleStore(state => state.setModalOpen);
 
   const planName = mapDocument?.map_metadata?.name ?? 'Untitled Plan';
@@ -119,9 +118,7 @@ export const EvalPanel: React.FC = () => {
           open={modalOpen}
           onOpenChange={setModalOpen}
           moduleSlug={mapDocument.districtr_map_slug}
-          preset={ensemble.preset}
-          summary={ensemble.summary}
-          metric={modalMetric}
+          ensemble={ensemble}
           evaluation={evaluation}
         />
       )}

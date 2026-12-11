@@ -4,8 +4,10 @@ import {ensembleQueryKeys} from '@components/EnsembleModal';
 import {useMapStore} from '@store/mapStore';
 import {useEnsembleStore} from '@store/ensembleStore';
 import {
+  getEnsembleHistograms,
   getEnsembleIndex,
   getEnsembleSummary,
+  type EnsembleHistograms,
   type EnsembleIndex,
   type EnsemblePreset,
   type EnsembleSummary,
@@ -23,6 +25,8 @@ export interface EnsembleReference {
   selectPreset: (key: string) => void;
   /** Distributions of the selected preset, once they have arrived. */
   summary: EnsembleSummary | null;
+  /** Every preset's histograms on shared bins, when the package holds them. */
+  histograms: EnsembleHistograms | null;
   blocked: EnsembleBlock | null;
   /** Plan values may be placed in the ensemble: popups and the FTV sentence render. */
   active: boolean;
@@ -51,7 +55,7 @@ const planDistrictCount = (evaluation: DocumentEvaluation): number | null => {
  * package if it has one, the preset the reader selected, and whether this plan
  * may be placed against it.
  *
- * The panel calls this once and hands the result to its sections. Both fetches
+ * The panel calls this once and hands the result to its sections. The fetches
  * are react-query cached by module and preset, so switching preset and back
  * costs nothing, and a module with no package is asked for only once. The keys
  * are the package's shared ones, so the panel and the dialog read each file
@@ -85,6 +89,16 @@ export const useEnsembleReference = (evaluation: DocumentEvaluation): EnsembleRe
     retry: false,
   });
 
+  // An alias index names the module whose folder holds the files.
+  const packageSlug = presets[0]?.package ?? moduleSlug;
+  const {data: histograms = null} = useQuery({
+    queryKey: ensembleQueryKeys.histograms(packageSlug ?? ''),
+    queryFn: () => getEnsembleHistograms(packageSlug!),
+    enabled: !!packageSlug && !!index?.histograms,
+    staleTime: Infinity,
+    retry: false,
+  });
+
   const districts = planDistrictCount(evaluation);
   // A plan of the wrong size is told so first: finishing it would change nothing.
   const blocked: EnsembleBlock | null =
@@ -102,6 +116,7 @@ export const useEnsembleReference = (evaluation: DocumentEvaluation): EnsembleRe
       if (moduleSlug) setPreset(moduleSlug, key);
     },
     summary,
+    histograms,
     blocked,
     active: !!summary && !blocked,
   };

@@ -1,12 +1,11 @@
 'use client';
 import {useQuery} from '@tanstack/react-query';
-import {CDN_URL} from '@utils/api/constants';
+import {ENSEMBLE_URL} from '@utils/api/constants';
+import {getEnsembleHistograms} from '@utils/api/apiHandlers/getEnsemble';
 import type {
-  EnsembleChunk,
   EnsembleGeometry,
   EnsembleIndex,
-  EnsembleJoint,
-  EnsembleJointIndex,
+  EnsembleSample,
   EnsembleSegment,
   EnsembleSummary,
 } from './ensembleTypes';
@@ -19,16 +18,14 @@ import type {
  * immutable for a given generation run, so queries never go stale within a
  * session.
  *
- * Transfer sizes decide what is fetched when: the index and the summary are
- * small enough (≈60 KB gzipped together) for the evaluation panel to load them
- * on open, while the segment (≈200 KB) and its thumbnails (0.5–1 MB for all
- * 100) are loaded only once the modal is open. The joint-pair index is a few
- * KB and loads with the modal; a pair's counts file loads only once that pair
- * is chosen. A chunk of sampled plans (≈100 KB gzipped, mostly assignments)
- * and the unit geometry (≈60 KB gzipped) load once the individual-plans
+ * Transfer sizes decide what is fetched when: the index, the selected preset's
+ * summary and the shared histograms are small enough for the evaluation panel
+ * to load them on open, while the segment and its thumbnails are loaded only
+ * once the modal is open, and the sampled plans (a few megabytes before
+ * compression, mostly assignments) and the unit geometry only once the sample
  * section asks for them.
  */
-const ensembleBase = (moduleSlug: string) => `${CDN_URL}/ensembles/${moduleSlug}`;
+const ensembleBase = (moduleSlug: string) => `${ENSEMBLE_URL}/${moduleSlug}`;
 
 export const ensembleIndexUrl = (moduleSlug: string) => `${ensembleBase(moduleSlug)}/index.json`;
 
@@ -42,39 +39,14 @@ export const ensembleSegmentUrl = (moduleSlug: string, preset: string) =>
 export const ensembleThumbUrl = (moduleSlug: string, preset: string, step: number) =>
   `${ensembleBase(moduleSlug)}/${preset}/thumbs/${String(step).padStart(3, '0')}.svg`;
 
-/**
- * A path the package lists for a file, resolved against the preset folder: a
- * path with a folder in it is relative to the preset, a bare file name sits in
- * `folder`, and an absent one falls back to `fallback` (preset-relative).
- */
-export const resolvePresetPath = (
-  listed: string | undefined,
-  folder: string,
-  fallback: string
-): string => {
-  if (!listed) return fallback;
-  const path = listed.replace(/^\.?\//, '');
-  return path.includes('/') ? path : `${folder}/${path}`;
-};
-
 const presetFileUrl = (moduleSlug: string, preset: string, path: string) =>
   `${ensembleBase(moduleSlug)}/${preset}/${path}`;
 
-export const ensembleChunkUrl = (moduleSlug: string, preset: string, chunk: number) =>
-  presetFileUrl(moduleSlug, preset, `chunks/${chunk}.json`);
+export const ensembleSampleUrl = (moduleSlug: string, preset: string) =>
+  presetFileUrl(moduleSlug, preset, 'sample.json');
 
 export const ensembleGeometryUrl = (moduleSlug: string, preset: string) =>
   presetFileUrl(moduleSlug, preset, 'geometry.json');
-
-export const ensembleJointIndexUrl = (moduleSlug: string, preset: string) =>
-  presetFileUrl(moduleSlug, preset, 'joint/index.json');
-
-export const ensembleJointUrl = (
-  moduleSlug: string,
-  preset: string,
-  pair: {id: string; file?: string}
-) =>
-  presetFileUrl(moduleSlug, preset, resolvePresetPath(pair.file, 'joint', `joint/${pair.id}.json`));
 
 /** Shared by every reader of the package, so the panel and the modal fetch each
  * file once between them. */
@@ -84,12 +56,9 @@ export const ensembleQueryKeys = {
     ['ensemble', 'summary', moduleSlug, preset] as const,
   segment: (moduleSlug: string, preset: string) =>
     ['ensemble', 'segment', moduleSlug, preset] as const,
-  jointIndex: (moduleSlug: string, preset: string) =>
-    ['ensemble', 'joint-index', moduleSlug, preset] as const,
-  joint: (moduleSlug: string, preset: string, pairId: string) =>
-    ['ensemble', 'joint', moduleSlug, preset, pairId] as const,
-  chunk: (moduleSlug: string, preset: string, chunk: number) =>
-    ['ensemble', 'chunk', moduleSlug, preset, chunk] as const,
+  histograms: (moduleSlug: string) => ['ensemble', 'histograms', moduleSlug] as const,
+  sample: (moduleSlug: string, preset: string) =>
+    ['ensemble', 'sample', moduleSlug, preset] as const,
   geometry: (moduleSlug: string, preset: string) =>
     ['ensemble', 'geometry', moduleSlug, preset] as const,
 };
@@ -119,17 +88,8 @@ export const fetchEnsembleSummary = (moduleSlug: string, preset: string) =>
 export const fetchEnsembleSegment = (moduleSlug: string, preset: string) =>
   fetchJson<EnsembleSegment>(ensembleSegmentUrl(moduleSlug, preset));
 
-export const fetchEnsembleJointIndex = (moduleSlug: string, preset: string) =>
-  fetchOptionalJson<EnsembleJointIndex>(ensembleJointIndexUrl(moduleSlug, preset));
-
-export const fetchEnsembleJoint = (
-  moduleSlug: string,
-  preset: string,
-  pair: {id: string; file?: string}
-) => fetchOptionalJson<EnsembleJoint>(ensembleJointUrl(moduleSlug, preset, pair));
-
-export const fetchEnsembleChunk = (moduleSlug: string, preset: string, chunk: number) =>
-  fetchJson<EnsembleChunk>(ensembleChunkUrl(moduleSlug, preset, chunk));
+export const fetchEnsembleSample = (moduleSlug: string, preset: string) =>
+  fetchJson<EnsembleSample>(ensembleSampleUrl(moduleSlug, preset));
 
 export const fetchEnsembleGeometry = (moduleSlug: string, preset: string) =>
   fetchOptionalJson<EnsembleGeometry>(ensembleGeometryUrl(moduleSlug, preset));
@@ -157,44 +117,24 @@ export const useEnsembleSegment = (moduleSlug?: string, preset?: string, enabled
     ...STATIC_QUERY_OPTIONS,
   });
 
-/** Optional files resolve to null when absent; a failed read stays an error
- * the caller renders as nothing, and is retried once like the rest. */
-export const useEnsembleJointIndex = (moduleSlug?: string, preset?: string, enabled = true) =>
+export const useEnsembleHistograms = (moduleSlug?: string, enabled = true) =>
   useQuery({
-    queryKey: ensembleQueryKeys.jointIndex(moduleSlug ?? '', preset ?? ''),
-    queryFn: () => fetchEnsembleJointIndex(moduleSlug!, preset!),
+    queryKey: ensembleQueryKeys.histograms(moduleSlug ?? ''),
+    queryFn: () => getEnsembleHistograms(moduleSlug!),
+    enabled: enabled && !!moduleSlug,
+    ...STATIC_QUERY_OPTIONS,
+  });
+
+export const useEnsembleSample = (moduleSlug?: string, preset?: string, enabled = true) =>
+  useQuery({
+    queryKey: ensembleQueryKeys.sample(moduleSlug ?? '', preset ?? ''),
+    queryFn: () => fetchEnsembleSample(moduleSlug!, preset!),
     enabled: enabled && !!moduleSlug && !!preset,
     ...STATIC_QUERY_OPTIONS,
   });
 
-export const useEnsembleJoint = (
-  moduleSlug?: string,
-  preset?: string,
-  pair?: {id: string; file?: string} | null,
-  enabled = true
-) =>
-  useQuery({
-    queryKey: ensembleQueryKeys.joint(moduleSlug ?? '', preset ?? '', pair?.id ?? ''),
-    queryFn: () => fetchEnsembleJoint(moduleSlug!, preset!, pair!),
-    enabled: enabled && !!moduleSlug && !!preset && !!pair,
-    ...STATIC_QUERY_OPTIONS,
-  });
-
-/** `chunk` null fetches nothing. A chunk is immutable, so every chunk the
- * reader has drawn stays cached for the session. */
-export const useEnsembleChunk = (
-  moduleSlug?: string,
-  preset?: string,
-  chunk?: number | null,
-  enabled = true
-) =>
-  useQuery({
-    queryKey: ensembleQueryKeys.chunk(moduleSlug ?? '', preset ?? '', chunk ?? -1),
-    queryFn: () => fetchEnsembleChunk(moduleSlug!, preset!, chunk!),
-    enabled: enabled && !!moduleSlug && !!preset && chunk !== null && chunk !== undefined,
-    ...STATIC_QUERY_OPTIONS,
-  });
-
+/** An absent geometry file resolves to null; a failed read stays an error the
+ * caller renders as nothing, and is retried once like the rest. */
 export const useEnsembleGeometry = (moduleSlug?: string, preset?: string, enabled = true) =>
   useQuery({
     queryKey: ensembleQueryKeys.geometry(moduleSlug ?? '', preset ?? ''),

@@ -9,6 +9,7 @@ import {useMapStore} from '@store/mapStore';
 import type {EnsembleReference} from '@/app/hooks/useEnsembleReference';
 import {CompactnessExemplars} from './CompactnessExemplars';
 import {CompactnessScoreTable} from './CompactnessScoreTable';
+import {EnsembleChart} from './EnsembleChart';
 import {EnsembleTip} from './EnsembleTip';
 
 interface CompactnessSectionProps {
@@ -138,6 +139,7 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
           ) : (
             <Text size="2">Not available for this plan.</Text>
           )}
+          <EnsembleChart ensemble={ensemble} evaluation={evaluation} metric="cut_edges" />
 
           {/* Polsby-Popper and Reock */}
           <Heading size="3" align="center" mb="2" mt="4">
@@ -156,6 +158,7 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
             projection.
           </Text>
           <CompactnessExemplars />
+          <EnsembleChart ensemble={ensemble} evaluation={evaluation} metric="polsby_popper_mean" />
 
           {/* Per-district detail */}
           {polsby_popper && (

@@ -11,6 +11,7 @@ import {useIsSingleCounty} from '@/app/hooks/useIsSingleCounty';
 import {hoverHandlers} from './HoverTrigger';
 import {NUMBER_FORMATS} from '@constants/demography/format';
 import type {EnsembleReference} from '@/app/hooks/useEnsembleReference';
+import {EnsembleChart} from './EnsembleChart';
 import {EnsembleTip} from './EnsembleTip';
 
 const GEO_UNIT_DESCRIPTIONS: Record<GeoUnit, string> = {
@@ -248,6 +249,7 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
               </Table.Body>
             </Table.Root>
           </div>
+          <EnsembleChart ensemble={ensemble} evaluation={evaluation} metric="county_splits" />
 
           <Flex align="center" gap="2" mb="2" mt="4" justify="end">
             <Text size="2" weight="bold">

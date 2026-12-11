@@ -16,6 +16,7 @@ import {isPlanComplete} from './planCompleteness';
 import {useDistrictHover} from '@/app/hooks/useDistrictHover';
 import type {EnsembleReference} from '@/app/hooks/useEnsembleReference';
 import {formatShare} from '@utils/ensembleStats';
+import {EnsembleChart} from './EnsembleChart';
 import {EnsembleTip} from './EnsembleTip';
 import {useEditableDocId} from '@/app/hooks/useEditableDocId';
 import {useMapStore} from '@store/mapStore';
@@ -254,6 +255,11 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation, ens
     if (Math.abs(disprop) <= ftvThreshold + FLOAT_TOLERANCE) return 'pass';
     return disprop > 0 ? 'dem' : 'rep';
   };
+
+  // The elections the ensemble's one-number disproportionality averages, oldest first.
+  const averagedElections = [
+    ...(ensemble.histograms?.metrics.mean_disproportionality?.elections ?? []),
+  ].sort((a, b) => parseElectionKey(a).year - parseElectionKey(b).year || a.localeCompare(b));
 
   const avgSeatSkew =
     n > 0 && evaluation.disproportionality && numDistricts !== null
@@ -518,6 +524,21 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation, ens
                 )}{' '}
                 over the {n} recent statewide election{n !== 1 ? 's' : ''}.
               </Text>
+              <EnsembleChart
+                ensemble={ensemble}
+                evaluation={evaluation}
+                metric="mean_disproportionality"
+              >
+                <Text size="2" as="p" mb="2">
+                  For one election, disproportionality is the share of districts where the
+                  Democratic candidate has more votes than the Republican candidate, minus the
+                  Democratic share of the statewide two-party vote. The number charted here is the
+                  average of that difference over {averagedElections.length} statewide election
+                  {averagedElections.length !== 1 ? 's' : ''}:{' '}
+                  {averagedElections.map(formatElectionKey).join(', ')}. A plan right of zero favors
+                  Democrats on average, and a plan left of zero favors Republicans.
+                </Text>
+              </EnsembleChart>
               <Text size="2" weight="bold" mb="2" as="p">
                 Votes vs. Seats by Election (among the two major parties)
               </Text>
