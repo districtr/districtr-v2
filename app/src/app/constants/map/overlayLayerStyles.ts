@@ -24,9 +24,14 @@ export const DEFAULT_TEXT_PAINT: Partial<SymbolLayerSpecification['paint']> = {
 
 export const DEFAULT_TEXT_LAYOUT: Partial<SymbolLayerSpecification['layout']> = {
   'text-font': ['Barlow Bold'],
-  'text-size': 14,
-  'text-anchor': 'center',
-  'text-max-width': 10,
+  'text-size': ['interpolate', ['linear'], ['zoom'], 6, 11, 10, 14, 14, 16],
+  // Centered when there is room, else nudged just above or below the point.
+  'text-variable-anchor': ['center', 'top', 'bottom'],
+  'text-max-width': 8,
+  // Room between neighboring labels, so dense overlays thin out instead of tiling.
+  'text-padding': 4,
+  // Larger areas (lower label_rank, see getOverlayLabelPoints) are placed first.
+  'symbol-sort-key': ['coalesce', ['get', 'label_rank'], 0],
 };
 
 export const SELECTED_LINE_STYLE: Partial<LineLayerSpecification['paint']> = {

@@ -96,3 +96,50 @@ test('a repaint only re-places the zones it touched', async () => {
   );
   expect(await labels([2, -1, 22, 2.5])).toEqual({1: [5, 1], 2: [14, 1]});
 });
+
+test('overlay labels: one point per name, largest part, largest area ranked first', async () => {
+  const square = (x: number, size: number) => [
+    [
+      [x, 0],
+      [x + size, 0],
+      [x + size, size],
+      [x, size],
+      [x, 0],
+    ],
+  ];
+  const area = (NAME: string, geometry: GeoJSON.Geometry) => ({
+    type: 'Feature',
+    geometry,
+    properties: {NAME},
+  });
+  const collection = {
+    type: 'FeatureCollection',
+    features: [
+      area('Small', {type: 'Polygon', coordinates: square(0, 1)}),
+      // Multi-part: the label goes in the bigger part.
+      area('Big', {type: 'MultiPolygon', coordinates: [square(10, 1), square(20, 4)]}),
+      // Same name again, smaller: dropped (e.g. a reservation's trust land).
+      area('Big', {type: 'Polygon', coordinates: square(40, 2)}),
+      area('', {type: 'Polygon', coordinates: square(50, 9)}),
+      area('Line', {
+        type: 'LineString',
+        coordinates: [
+          [0, 0],
+          [1, 1],
+        ],
+      }),
+    ],
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify(collection))) as typeof fetch;
+  try {
+    const {features} = await GeometryWorker.getOverlayLabelPoints('x.geojson', 'NAME');
+    expect(features.map(f => [f.properties!.NAME, f.properties!.label_rank])).toEqual([
+      ['Big', 0],
+      ['Small', 1],
+    ]);
+    expect(features[0].geometry.coordinates).toEqual([22, 2]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

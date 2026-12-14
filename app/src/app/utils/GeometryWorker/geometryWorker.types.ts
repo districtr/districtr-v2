@@ -163,4 +163,13 @@ export type GeometryWorkerClass = {
    * @param features - GeoJSON polygon/multipolygon features with zone and path properties.
    */
   setPublicFeatures: (features: GeoJSON.Feature[]) => void;
+  /**
+   * Fetches a polygon GeoJSON overlay and returns one label point per distinct
+   * `labelProperty` value (at the largest part's visual center), with a
+   * `label_rank` property: 0 for the largest area.
+   */
+  getOverlayLabelPoints: (
+    url: string,
+    labelProperty: string
+  ) => Promise<GeoJSON.FeatureCollection<GeoJSON.Point>>;
 };

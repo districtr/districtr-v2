@@ -13,6 +13,15 @@ const STICKY_INSET = 0.1;
 
 type PointIndex = NonNullable<GeometryWorkerClass['pointIndex']>;
 
+/** Planar (degree²) area of a ring; good enough to compare shapes. */
+const ringArea = (ring: number[][]) => {
+  let area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    area += (ring[j][0] - ring[i][0]) * (ring[j][1] + ring[i][1]);
+  }
+  return Math.abs(area) / 2;
+};
+
 /**
  * Find the visual center (pole of inaccessibility) of a polygon.
  * For MultiPolygons, uses the largest component polygon.
@@ -30,13 +39,9 @@ const interiorCenter = (
     let maxArea = 0;
     rings = geom.coordinates[0];
     for (const polyCoords of geom.coordinates) {
-      let area = 0;
-      const outer = polyCoords[0];
-      for (let i = 0, j = outer.length - 1; i < outer.length; j = i++) {
-        area += (outer[j][0] - outer[i][0]) * (outer[j][1] + outer[i][1]);
-      }
-      if (Math.abs(area) > maxArea) {
-        maxArea = Math.abs(area);
+      const area = ringArea(polyCoords[0]);
+      if (area > maxArea) {
+        maxArea = area;
         rings = polyCoords;
       }
     }
@@ -375,6 +380,35 @@ const GeometryWorker: GeometryWorkerClass = {
       features: points,
     };
     this.updateZones(zoneEntries);
+  },
+  async getOverlayLabelPoints(url: string, labelProperty: string) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Overlay labels: ${res.status} for ${url}`);
+    const collection: GeoJSON.FeatureCollection = await res.json();
+    // One point per label: parts that share a label (a multi-part area, a
+    // reservation and its trust land) collapse to the largest one.
+    const best = new Map<unknown, {area: number; feature: GeoJSON.Feature}>();
+    for (const feature of collection.features) {
+      const type = feature.geometry?.type;
+      const label = feature.properties?.[labelProperty];
+      if ((type !== 'Polygon' && type !== 'MultiPolygon') || label == null || label === '') {
+        continue;
+      }
+      const polygons =
+        type === 'Polygon'
+          ? [(feature.geometry as GeoJSON.Polygon).coordinates]
+          : (feature.geometry as GeoJSON.MultiPolygon).coordinates;
+      const area = polygons.reduce((sum, rings) => sum + ringArea(rings[0]), 0);
+      if ((best.get(label)?.area ?? -1) < area) best.set(label, {area, feature});
+    }
+    // label_rank 0 is the largest area; as symbol-sort-key it claims space first.
+    const features = [...best.values()]
+      .sort((a, b) => b.area - a.area)
+      .map(({feature}, label_rank) => ({
+        ...interiorCenter(feature as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>),
+        properties: {...feature.properties, label_rank},
+      }));
+    return {type: 'FeatureCollection' as const, features};
   },
   async getUnassignedGeometries(documentId?: string, exclude_ids?: string[]) {
     const empty = {
