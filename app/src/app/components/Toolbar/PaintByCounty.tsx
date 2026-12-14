@@ -1,7 +1,6 @@
 import {Card, Checkbox, Flex, Text} from '@radix-ui/themes';
 import {useMapStore} from '@/app/store/mapStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
-import {useOverlayStore} from '@/app/store/overlayStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
 import {useUiHintStore, useGuideTarget} from '@/app/store/uiHintStore';
 import {useFeatureFlagStore} from '@/app/store/featureFlagStore';
@@ -40,7 +39,6 @@ export default function PaintByCounty() {
   const paintByCounty = useMapControlsStore(state => state.mapOptions.paintByCounty);
   const setMapOptions = useMapControlsStore(state => state.setMapOptions);
   const access = useMapStore(state => state.mapStatus?.access);
-  const clearPaintConstraint = useOverlayStore(state => state.clearPaintConstraint);
   const activeTool = useMapControlsStore(state => state.activeTool);
   const inBlockView = useMapStore(state => state.captiveIds.size > 0);
   // County Brush is one of the "basic tools" now — it shares the same combined
@@ -68,13 +66,7 @@ export default function PaintByCounty() {
     setMapOptions({
       paintByCounty: !paintByCounty,
     });
-    if (!paintByCounty) {
-      // Clear overlay constraint when enabling county paint
-      clearPaintConstraint();
-      setPaintFunction(getFeaturesIntersectingCounties);
-    } else {
-      setPaintFunction(getFeaturesInBbox);
-    }
+    setPaintFunction(paintByCounty ? getFeaturesInBbox : getFeaturesIntersectingCounties);
   };
 
   const disabledReasonText = lockedForBreak

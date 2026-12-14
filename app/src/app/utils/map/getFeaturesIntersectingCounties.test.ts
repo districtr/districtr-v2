@@ -51,6 +51,46 @@ describe('getFeaturesIntersectingCounties', () => {
     expect(brush()?.map(f => f.id)).toEqual(['P']);
   });
 
+  test('under a paint mask, paints only the units inside it', () => {
+    const square = (x: number) => ({
+      type: 'Polygon',
+      coordinates: [
+        [
+          [x, 0],
+          [x + 1, 0],
+          [x + 1, 1],
+          [x, 1],
+          [x, 0],
+        ],
+      ],
+    });
+    // The table rows carry no geometry; the loaded tiles have 'in' and 'out',
+    // and 'offscreen' isn't in any loaded tile.
+    spyOn(demographyService, 'getFiltered').mockImplementation(() =>
+      ['in', 'out', 'offscreen'].map(id => ({id, sourceLayer: 'vtds'}) as MapGeoJSONFeature)
+    );
+    const maskedMap = {
+      ...map,
+      getCenter: () => ({toArray: () => [0, 0]}),
+      getZoom: () => 10,
+      areTilesLoaded: () => true,
+      querySourceFeatures: () => [
+        {id: 'in', geometry: square(0)},
+        {id: 'out', geometry: square(5)},
+      ],
+    };
+    useOverlayStore.setState({
+      paintConstraint: {overlayId: 'o', featureId: 'f', features: [{geometry: square(0)} as any]},
+      _idCache: new Map(),
+    });
+    const ids = getFeaturesIntersectingCounties(maskedMap, {point: {x: 0, y: 0}} as any, 1)?.map(
+      f => f.id
+    );
+    expect(ids).toEqual(['in']);
+    // 'offscreen' stays untested, so it's checked again once its tile loads.
+    expect(useOverlayStore.getState()._idCache.has('offscreen')).toBe(false);
+  });
+
   // #872: each click filters against the locks and assignments as they are now.
   describe('a second click in the same county', () => {
     const ids = () => brush()?.map(f => f.id);
