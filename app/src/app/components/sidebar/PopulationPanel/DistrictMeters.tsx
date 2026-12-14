@@ -305,7 +305,7 @@ export const DistrictMeters = () => {
           className={
             focused
               ? undefined
-              : 'opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100'
+              : 'opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100'
           }
           style={{marginRight: FOCUS_TRAIL}}
         >
