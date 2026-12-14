@@ -61,6 +61,12 @@ export const useSaveShareStore = create<SaveShareStore>((set, get) => ({
       });
       return false;
     }
+    // This device has no copy of the plan's password (another device, cleared
+    // storage), so the link would carry the secret edit id. Ask for it instead.
+    if (sharingMode === ACCESS_STATES.EDIT && !password && mapDocument.password_required) {
+      set({passwordError: 'This plan already has a password. Enter it to copy an editable link.'});
+      return false;
+    }
     const response = await patchSharePlan({
       document_id: documentId,
       // Only editable links carry a password.

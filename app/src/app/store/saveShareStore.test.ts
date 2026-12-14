@@ -39,6 +39,16 @@ test('a different typed password keeps the saved one and shows the error inline'
   expect(useMapStore.getState().notification.message).toBe('');
 });
 
+test('an empty field on a password plan asks for it instead of copying the secret link', async () => {
+  useMapStore.setState({mapDocument: {...doc, password_required: true}});
+  useSaveShareStore.setState({password: '', sharingMode: 'edit'});
+  fetchSpy.mockClear();
+
+  expect(await useSaveShareStore.getState().generateLink()).toBe(false);
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(useSaveShareStore.getState().passwordError).toContain('already has a password');
+});
+
 test('a stale saved password is forgotten, and typing clears the error', async () => {
   savedPassword = 'bravo';
   useSaveShareStore.getState().setPassword('bravo');
