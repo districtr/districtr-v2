@@ -3,6 +3,8 @@ import {LngLatBoundsLike, MapGeoJSONFeature} from 'maplibre-gl';
 export type CentroidReturn = {
   dissolved: GeoJSON.FeatureCollection;
   centroids: GeoJSON.FeatureCollection<GeoJSON.Point>;
+  /** Units (assigned or not) whose points fall in the view. */
+  inView?: number;
 };
 export type MinGeoJSONFeature = Pick<
   MapGeoJSONFeature,
@@ -47,6 +49,14 @@ export type GeometryWorkerClass = {
     zoneSource?: Record<string, number>;
   };
   getPointIndex: () => NonNullable<GeometryWorkerClass['pointIndex']>;
+  /**
+   * Bbox [minLon, minLat, maxLon, maxLat] of a zone's unit centroids (blocks of
+   * broken units included), from the current client-side assignments; null when
+   * the zone has no units. `geoIds` is set only for a single-unit zone.
+   */
+  getZoneBounds: (
+    zone: number
+  ) => {bbox: [number, number, number, number]; geoIds?: string[]} | null;
   /**
    * Point data for center of mass calculations.
    */
