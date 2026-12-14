@@ -13,6 +13,7 @@ import {useMapStore} from '@/app/store/mapStore';
 import {idb} from '@/app/utils/idb/idb';
 import {useChartStore} from '@/app/store/chartStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
+import {useContiguityOnScreenStore} from '@/app/hooks/useLiveContiguity';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {MAP_MODES} from '@constants/map/mode';
 import {queryClient} from '../queryClient';
@@ -103,6 +104,7 @@ describe('putUpdateAssignmentsAndVerify', () => {
     useChartStore.setState({
       chartOptions: {...useChartStore.getState().chartOptions, popTuningView: false},
     });
+    useContiguityOnScreenStore.setState({meters: false, check: false});
     queryClient.clear();
   });
 
@@ -377,12 +379,13 @@ describe('putUpdateAssignmentsAndVerify', () => {
     useChartStore.setState({
       chartOptions: {...useChartStore.getState().chartOptions, popTuningView: true},
     });
+    useContiguityOnScreenStore.setState({meters: true});
   };
   const seeded = () =>
     queryClient.getQueryData(contiguityQueryKey({...doc, updated_at: SERVER_UPDATED_AT}));
   const CONTIGUITY = {'1': 2};
 
-  test('asks for contiguity only in the tuning view', async () => {
+  test('asks for contiguity only while the tuning view or the check is open', async () => {
     await save();
     expect(putUpdateDocument.mock.calls[0][0].include_contiguity).toBe(false);
     openTuningView();
@@ -392,6 +395,16 @@ describe('putUpdateAssignmentsAndVerify', () => {
     useToolbarStore.setState({superDraw: false});
     await save();
     expect(putUpdateDocument.mock.calls[2][0].include_contiguity).toBe(false);
+    // Meters off screen (another tab, collapsed panel): closed, toggle still set.
+    openTuningView();
+    useContiguityOnScreenStore.setState({meters: false});
+    await save();
+    expect(putUpdateDocument.mock.calls[3][0].include_contiguity).toBe(false);
+    // The Stats tab's contiguity check open, in plain Draw too.
+    useToolbarStore.setState({superDraw: false});
+    useContiguityOnScreenStore.setState({check: true});
+    await save();
+    expect(putUpdateDocument.mock.calls[4][0].include_contiguity).toBe(true);
   });
 
   test("a save's contiguity is cached for the version it made", async () => {

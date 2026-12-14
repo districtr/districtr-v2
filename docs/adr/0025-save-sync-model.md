@@ -4,7 +4,7 @@ Date: 2025-12-19 (PR #464; chain #267 → #287, #127 → #468, #601; recorded re
 
 ## Status
 
-Accepted.
+Accepted. Amended by [0068](0068-jsonb-assignments-hash-checked-saves.md) and [0075](0075-live-contiguity-fast-unlocked-autosave.md).
 
 ## Context
 

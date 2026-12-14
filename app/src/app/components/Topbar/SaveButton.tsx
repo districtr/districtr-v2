@@ -8,8 +8,11 @@ import {useMapControlsStore} from '@store/mapControlsStore';
 import {useUiHintStore, useGuideTarget} from '@store/uiHintStore';
 import {ACCESS_STATES} from '@constants/document/state';
 import {HelpTip, HELP_TIP_FAST_DELAY} from '@components/HelpTip/HelpTip';
+import {useLiveContiguity} from '@/app/hooks/useLiveContiguity';
 
 const AUTOSAVE_TIP = 'Autosave is on: changes save automatically after 30 seconds of inactivity.';
+const LIVE_AUTOSAVE_TIP =
+  'Autosave is on: while contiguity is shown, changes save a few seconds after your last edit.';
 // Held long enough that a near-instant save doesn't flash by looking like a
 // glitch — same beat as autosave's notice.
 const NOTICE_MIN_MS = 1500;
@@ -33,6 +36,7 @@ export const SavingPill: React.FC<{message: string}> = ({message}) => (
  */
 export const SaveButton: React.FC = () => {
   const {isOutdated, save} = useMapSaveStatus();
+  const liveContiguity = useLiveContiguity();
   const mapDocument = useMapStore(state => state.mapDocument);
   const access = useMapStore(state => state.mapStatus?.access);
   const isEditing = useMapControlsStore(state => state.isEditing);
@@ -66,11 +70,9 @@ export const SaveButton: React.FC = () => {
       <HelpTip
         tip="saveStatus"
         openDelay={HELP_TIP_FAST_DELAY}
-        text={
-          isOutdated
-            ? `You have unsaved changes — click to save now. ${AUTOSAVE_TIP}`
-            : `All changes saved. ${AUTOSAVE_TIP}`
-        }
+        text={`${isOutdated ? 'You have unsaved changes — click to save now.' : 'All changes saved.'} ${
+          liveContiguity ? LIVE_AUTOSAVE_TIP : AUTOSAVE_TIP
+        }`}
       >
         <IconButton
           size="2"

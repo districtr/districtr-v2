@@ -34,6 +34,7 @@ import {useFeatureFlag} from '@store/featureFlagStore';
 import {ContiguityCell, ContiguityNotes, useDistrictContiguity} from './DistrictContiguity';
 import {formatNumber, signedNumber, signedPercent} from '@utils/numbers';
 import {HelpTip, HELP_TIP_FAST_DELAY, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
+import {useContiguityOnScreen} from '@/app/hooks/useLiveContiguity';
 import {NUMBER_FORMATS} from '@constants/demography/format';
 import {ACCESS_STATES} from '@constants/document/state';
 import GeometryWorker from '@utils/GeometryWorker';
@@ -172,6 +173,7 @@ export const DistrictMeters = () => {
   const focusFlag = useFeatureFlag('districtFocus');
   const labelsFlag = useFeatureFlag('districtLabels');
   const setChartOptions = useChartStore(state => state.setChartOptions);
+  useContiguityOnScreen('meters');
 
   // The tuning view turns population numbers on while it's open, then puts
   // back whatever the user had.

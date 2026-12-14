@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, expect, jest, test} from 'bun:test';
 import {
   AUTOSAVE_DEBOUNCE_MS as IDLE,
   AUTOSAVE_MAX_WAIT_MS as CAP,
-  AUTOSAVE_TUNING_DEBOUNCE_MS as TUNING_IDLE,
+  AUTOSAVE_LIVE_DEBOUNCE_MS as TUNING_IDLE,
 } from '@constants/document/sync';
 import {createIdleSaveTimer} from './idleSaveTimer';
 import {countsAsActivity} from '@/app/hooks/useAutoSave';

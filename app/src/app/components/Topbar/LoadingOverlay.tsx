@@ -85,7 +85,8 @@ export const LoadingOverlay: React.FC = () => {
   // visible card used to provide — otherwise topbar/sidebar edits landing while
   // the save PUT is in flight get clobbered by its completion handlers — just
   // without rendering anything. Shown immediately: it's invisible, so the
-  // anti-flash delay below doesn't apply.
+  // anti-flash delay below doesn't apply. Autosaves while contiguity is live take
+  // no lock, so they skip this guard (SaveOptions.unlocked, ADR 0075).
   if (mapLock?.isLocked && mapLock.silent) {
     return <div className="fixed inset-0 z-[100000] cursor-not-allowed" aria-hidden />;
   }

@@ -11,10 +11,10 @@ import {ACCESS_STATES} from '@constants/document/state';
 import {
   AUTOSAVE_DEBOUNCE_MS,
   AUTOSAVE_MAX_WAIT_MS,
-  AUTOSAVE_TUNING_DEBOUNCE_MS,
+  AUTOSAVE_LIVE_DEBOUNCE_MS,
 } from '@constants/document/sync';
 import {createIdleSaveTimer} from '@utils/sync/idleSaveTimer';
-import {useTuningView} from './useTuningView';
+import {useLiveContiguity} from './useLiveContiguity';
 
 // Any of these counts as the user still working, pushing the save back.
 const ACTIVITY_EVENTS = [
@@ -26,14 +26,14 @@ const ACTIVITY_EVENTS = [
   'touchstart',
 ] as const;
 
-/** Whether an input event (or a map move, `'move'`) pushes the save back. In
- * the tuning view only presses do: hovering or scrolling the map to read the
- * numbers mustn't hold off the save that brings back their contiguity. */
-export const countsAsActivity = (type: string, tuningView: boolean) =>
-  !tuningView || !['pointermove', 'wheel', 'scroll', 'move'].includes(type);
+/** Whether an input event (or a map move, `'move'`) pushes the save back.
+ * While contiguity is live only presses do: hovering or scrolling the map to
+ * read the numbers mustn't hold off the save that brings back their contiguity. */
+export const countsAsActivity = (type: string, liveContiguity: boolean) =>
+  !liveContiguity || !['pointermove', 'wheel', 'scroll', 'move'].includes(type);
 
-const idleWait = (tuningView: boolean) =>
-  tuningView ? AUTOSAVE_TUNING_DEBOUNCE_MS : AUTOSAVE_DEBOUNCE_MS;
+const idleWait = (liveContiguity: boolean) =>
+  liveContiguity ? AUTOSAVE_LIVE_DEBOUNCE_MS : AUTOSAVE_DEBOUNCE_MS;
 
 // A save that comes due mid-brushstroke checks again this often until the stroke ends.
 const PAINTING_RETRY_MS = 1000;
@@ -45,14 +45,15 @@ const PAINTING_RETRY_MS = 1000;
  * or window unfocus. The cap can land mid-gesture: mid-brushstroke it waits for
  * the stroke to end, and an edit made while a save runs stays unsaved for the next.
  *
- * In Super Draw's tuning view the wait is 3 seconds, and only presses (pointer
- * down, keys, touch) reset it; switching the view applies to a save already
- * pending.
+ * While contiguity is live (Super Draw's tuning view or the Stats tab's
+ * contiguity check is open; useLiveContiguity) the wait is 3 seconds, and only
+ * presses (pointer down, keys, touch) reset it; opening or closing either
+ * applies to a save already pending.
  *
  * Returns `isAutoSaving`, true while a timer-driven save runs (held for a
  * minimum beat so an instant save doesn't read as a UI glitch) — drives the
- * "Auto-saving…" popup in the topbar. Not in the tuning view, where saves come
- * every few seconds.
+ * "Auto-saving…" popup in the topbar. Not while contiguity is live, where saves
+ * come every few seconds.
  */
 export function useAutoSave() {
   const {isOutdated, save} = useMapSaveStatus();
@@ -66,15 +67,15 @@ export function useAutoSave() {
   const repairPending = useAssignmentRepairStore(
     state => !!documentId && state.issues?.documentId === documentId
   );
-  const tuningView = useTuningView();
+  const liveContiguity = useLiveContiguity();
 
   // Listeners and timers read through this ref so they always see fresh state.
-  const ref = useRef({enabled: false, save, tuningView});
+  const ref = useRef({enabled: false, save, liveContiguity});
   ref.current = {
     enabled:
       isEditing && access === ACCESS_STATES.EDIT && !!documentId && isOutdated && !repairPending,
     save,
-    tuningView,
+    liveContiguity,
   };
   const timerRef = useRef<ReturnType<typeof createIdleSaveTimer> | null>(null);
 
@@ -88,11 +89,12 @@ export function useAutoSave() {
       try {
         // Silent: autosave shouldn't toast "Map saved" or flash the lock overlay
         // — the topbar cloud icon and "Auto-saving…" popup are enough. The
-        // tuning view's saves take no lock at all (see SaveOptions.unlocked).
+        // fast saves while contiguity is live take no lock at all (see
+        // SaveOptions.unlocked).
         await ref.current.save(false, {
           silent: true,
           autosave: true,
-          unlocked: ref.current.tuningView,
+          unlocked: ref.current.liveContiguity,
         });
       } finally {
         saving = false;
@@ -101,10 +103,11 @@ export function useAutoSave() {
 
     // Timer-driven saves show the "Auto-saving…" popup, held at least 1.5s so a
     // near-instant save doesn't flash by looking like a glitch. Not in the
-    // tuning view: saving every few seconds, it would hardly ever go away.
+    // while contiguity is live: saving every few seconds, it would hardly ever
+    // go away.
     const saveWithNotice = async () => {
       if (!ref.current.enabled || saving) return;
-      if (ref.current.tuningView) return saveNow();
+      if (ref.current.liveContiguity) return saveNow();
       setIsAutoSaving(true);
       try {
         await Promise.all([saveNow(), new Promise(resolve => setTimeout(resolve, 1500))]);
@@ -119,7 +122,7 @@ export function useAutoSave() {
     let map: MapLibreMap | undefined;
     let disposed = false;
     const onActivity = (e: {type: string}) => {
-      if (countsAsActivity(e.type, ref.current.tuningView)) timer.activity();
+      if (countsAsActivity(e.type, ref.current.liveContiguity)) timer.activity();
     };
     const endCycle = () => {
       timer.cancel();
@@ -188,11 +191,11 @@ export function useAutoSave() {
     };
   }, []);
 
-  // The idle wait follows the tuning view, for a save already pending too.
+  // The idle wait follows live contiguity, for a save already pending too.
   // Declared after the effect above, so it also runs once that has made the timer.
   useEffect(() => {
-    timerRef.current?.setIdle(idleWait(tuningView));
-  }, [tuningView]);
+    timerRef.current?.setIdle(idleWait(liveContiguity));
+  }, [liveContiguity]);
 
   return {isAutoSaving};
 }

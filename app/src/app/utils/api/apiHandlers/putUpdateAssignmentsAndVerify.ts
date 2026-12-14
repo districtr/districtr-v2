@@ -13,7 +13,7 @@ import {useCoiAssignmentsStore} from '@/app/store/coiAssignmentsStore';
 import {aliasesWithin, normalizeZoneOrder} from '../../zoneLabels';
 import {queryClient} from '../queryClient';
 import {contiguityQueryKey} from './getContiguity';
-import {isTuningViewOn} from '@/app/hooks/useTuningView';
+import {isLiveContiguityOn} from '@/app/hooks/useLiveContiguity';
 
 type PutUpdateAssignmentsAndVerifyResponse =
   | {
@@ -112,9 +112,10 @@ export const putUpdateAssignmentsAndVerify = async ({
         : [],
     },
     comments,
-    // The tuning view shows each district's contiguity; the save brings it
-    // back, so the verdict doesn't wait on a second request.
-    include_contiguity: isTuningViewOn(),
+    // The tuning view or the Stats tab's check shows each district's
+    // contiguity; the save brings it back, so the verdict doesn't wait on a
+    // second request.
+    include_contiguity: isLiveContiguityOn(),
   });
   if (!assignmentsPostResponse.ok) {
     return {
