@@ -6,6 +6,7 @@ import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useAssignmentsStore} from '@/app/store/assignmentsStore';
 import {useCoiAssignmentsStore} from '@/app/store/coiAssignmentsStore';
 import {useAssignmentRepairStore} from '@/app/store/assignmentRepairStore';
+import {endsSaveCycle} from '@utils/sync/saveCycle';
 import {useMapSaveStatus} from './useMapSaveStatus';
 import {ACCESS_STATES} from '@constants/document/state';
 import {
@@ -140,13 +141,13 @@ export function useAutoSave() {
     });
     timerRef.current = timer;
     const onClientLastUpdated = (clientLastUpdated: string) => {
-      // Every save (this one, the Save button, blur) ends by setting clientLastUpdated
-      // to the server's updated_at, then copying that onto mapDocument in the same
-      // tick. Check once both have landed: a match means the changes are saved, so
-      // end the cycle and let the next edit start a fresh cap.
+      // mapDocument's updated_at as the stamp lands, and again once a save has
+      // copied its new updated_at there too: the pair tells a save from an undo.
+      const updatedAtWhenSet = useMapStore.getState().mapDocument?.updated_at;
       queueMicrotask(() => {
         if (disposed) return;
-        if (clientLastUpdated === useMapStore.getState().mapDocument?.updated_at) {
+        const updatedAtNow = useMapStore.getState().mapDocument?.updated_at;
+        if (endsSaveCycle(clientLastUpdated, updatedAtWhenSet, updatedAtNow)) {
           endCycle();
           return;
         }
