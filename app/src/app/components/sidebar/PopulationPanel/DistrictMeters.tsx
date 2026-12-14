@@ -293,8 +293,9 @@ export const DistrictMeters = () => {
   //
   // The focus mark's column appears only while some district is focused (the
   // focus line atop the table appears with it). Focused rows show the filled
-  // mark, which unfocuses on click; the rest hold its place with this twin, as
-  // does iconHeader.
+  // mark, which unfocuses on click; the rest show an outline mark on hover or
+  // keyboard focus, which focuses that row too. iconHeader holds the column's
+  // place with this twin.
   const showFocusCol = focusedZones.length > 0;
   const focusTwin = (
     <IconButton
@@ -308,18 +309,28 @@ export const DistrictMeters = () => {
     </IconButton>
   );
   const focusMark = (zone: number) => {
-    if (!focusedZones.includes(zone)) return focusTwin;
+    const focused = focusedZones.includes(zone);
+    if (!focused && !focusFlag) return focusTwin;
     return (
-      <HelpTip tip="districtFocus" text="Remove this district from focus.">
+      <HelpTip tip="districtFocus" text={focused ? 'Remove this district from focus.' : undefined}>
         <IconButton
           onClick={() => toggleFocusedZone(zone)}
           variant="ghost"
           size="1"
-          aria-pressed
-          aria-label={`Remove district ${getZoneLabel(zone)} from focus`}
+          aria-pressed={focused}
+          aria-label={
+            focused
+              ? `Remove district ${getZoneLabel(zone)} from focus`
+              : `Focus district ${getZoneLabel(zone)}`
+          }
+          className={
+            focused
+              ? undefined
+              : 'opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100'
+          }
           style={{marginRight: FOCUS_TRAIL}}
         >
-          <FocusIcon filled />
+          <FocusIcon filled={focused} />
         </IconButton>
       </HelpTip>
     );
@@ -343,7 +354,9 @@ export const DistrictMeters = () => {
     });
   };
   // The row's trailing menu. Its trigger is hidden until the row is hovered or
-  // holds focus (opacity, so it stays focusable), and while open. The wrapper
+  // holds keyboard focus (opacity, so it stays focusable), and while open;
+  // :focus-visible, so the focus Radix returns after a mouse pick doesn't pin
+  // it. The wrapper
   // stops clicks, the portaled menu's included, from re-selecting the row.
   const rowMenu = (zone: number) => {
     const label = getZoneLabel(zone);
@@ -363,7 +376,7 @@ export const DistrictMeters = () => {
               size="1"
               color="gray"
               aria-label={`More actions for district ${label}`}
-              className="opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
+              className="opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 data-[state=open]:opacity-100"
             >
               <DotsHorizontalIcon />
             </IconButton>
@@ -511,19 +524,21 @@ export const DistrictMeters = () => {
       )}
       {superDraw && tuningFlag && (
         <Flex align="center" gap="1" style={{marginLeft: 'auto'}}>
-          {/* Same toggle-button treatment as Show on map. */}
-          <Button
-            size="1"
-            variant={tuningView ? 'solid' : 'surface'}
-            color="gray"
-            highContrast={tuningView}
-            onClick={() => setTuningView(!tuningView)}
-            aria-pressed={tuningView}
-          >
-            <TableIcon />
-            Tuning view
-          </Button>
-          <HelpTip tip="tuningView" openDelay={HELP_TIP_FAST_DELAY} />
+          {/* Same toggle-button treatment as Show on map; its help shows on
+              hovering the button, like the toolbar toggles'. */}
+          <HelpTip tip="tuningView" openDelay={HELP_TIP_HOVER_DELAY}>
+            <Button
+              size="1"
+              variant={tuningView ? 'solid' : 'surface'}
+              color="gray"
+              highContrast={tuningView}
+              onClick={() => setTuningView(!tuningView)}
+              aria-pressed={tuningView}
+            >
+              <TableIcon />
+              Tuning view
+            </Button>
+          </HelpTip>
         </Flex>
       )}
     </Flex>
