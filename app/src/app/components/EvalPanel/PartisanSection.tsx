@@ -496,8 +496,8 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation, ens
                   </Text>
                   {ensemble.active && ensemble.preset && ensemble.summary?.ftv && (
                     <Text size="2" mb="3" as="p">
-                      Among {ensemble.preset.n_plans.toLocaleString()} randomly drawn{' '}
-                      {ensemble.preset.label} plans,{' '}
+                      Among the {ensemble.preset.n_plans.toLocaleString()} computer-drawn plans of
+                      the “{ensemble.preset.label}” collection,{' '}
                       {formatShare(ensemble.summary.ftv.share_passing)} pass this test.
                     </Text>
                   )}

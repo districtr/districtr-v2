@@ -5,8 +5,13 @@ import {AxisBottom, AxisLeft} from '@visx/axis';
 import {Group} from '@visx/group';
 import {scaleLinear} from '@visx/scale';
 
-/** One colour per preset, in the package's preset order. */
-export const ENSEMBLE_SERIES_COLORS = ['#008a17', '#6a4ce2', '#ec4647'];
+/**
+ * One colour per preset, in the package's preset order: gerrytools'
+ * `default_grey`, `citizen_blue` and `amber`.
+ */
+export const ENSEMBLE_SERIES_COLORS = ['#5c676f', '#4693b3', '#ffbf00'];
+/** The reader's own plan: gerrytools' `crimson`. */
+export const ENSEMBLE_MARKER_COLOR = '#dc143c';
 /** A series that is not a preset: a sample set against its own run. */
 export const ENSEMBLE_SAMPLE_COLOR = 'var(--gray-12)';
 
@@ -21,7 +26,7 @@ const LINE_WIDTH = 1.5;
 const FILL_OPACITY = 0.5;
 const BAR_EDGE = 'var(--gray-12)';
 const BAR_EDGE_WIDTH = 0.75;
-const MARKER_DASH = '4 3';
+const MARKER_WIDTH = 2.5;
 /** Bins no series reaches this share in are left off both ends of the axis. */
 const MIN_SHOWN_SHARE = 1e-4;
 /** Horizontal room one axis label needs. */
@@ -33,6 +38,8 @@ export interface HistogramSeries {
   color: string;
   /** The share of the series' plans in each bin. */
   shares: number[];
+  /** How this series is drawn, when not the way the chart draws the others. */
+  variant?: HistogramVariant;
 }
 
 /**
@@ -43,11 +50,11 @@ export interface HistogramSeries {
 export type HistogramVariant = 'fill' | 'outline';
 
 /** A series' legend mark, drawn the way the chart draws the series. */
-export const SeriesSwatch: React.FC<{color: string; variant: HistogramVariant; dash?: string}> = ({
-  color,
-  variant,
-  dash,
-}) => (
+export const SeriesSwatch: React.FC<{
+  color: string;
+  variant: HistogramVariant;
+  lineWidth?: number;
+}> = ({color, variant, lineWidth = 2}) => (
   <svg width={22} height={12} aria-hidden="true" style={{flexShrink: 0}}>
     {variant === 'fill' ? (
       <rect
@@ -61,7 +68,7 @@ export const SeriesSwatch: React.FC<{color: string; variant: HistogramVariant; d
         strokeWidth={BAR_EDGE_WIDTH}
       />
     ) : (
-      <line x1={1} y1={6} x2={21} y2={6} stroke={color} strokeWidth={2} strokeDasharray={dash} />
+      <line x1={1} y1={6} x2={21} y2={6} stroke={color} strokeWidth={lineWidth} />
     )}
   </svg>
 );
@@ -78,7 +85,7 @@ export interface OverlaidHistogramProps {
   step: number | null;
   series: HistogramSeries[];
   variant?: HistogramVariant;
-  /** A single plan's value, drawn as a dashed vertical line. */
+  /** A single plan's value, drawn as a vertical line. */
   marker?: HistogramMarker | null;
   formatValue: (value: number) => string;
   width: number;
@@ -210,6 +217,8 @@ export const OverlaidHistogram: React.FC<OverlaidHistogramProps> = ({
     }
     return rects;
   };
+  // Outlines lie over every filled series.
+  const drawn = series.map(one => ({...one, variant: one.variant ?? variant}));
   const hoveredOnRight = hovered !== null && xScale(edges[hovered]) > innerWidth / 2;
 
   return (
@@ -235,10 +244,14 @@ export const OverlaidHistogram: React.FC<OverlaidHistogramProps> = ({
               fill={HOVER_FILL}
             />
           )}
-          {series.map(({key, color, shares}) =>
-            variant === 'fill' ? (
+          {drawn
+            .filter(one => one.variant === 'fill')
+            .map(({key, color, shares}) => (
               <g key={key}>{bars(color, shares)}</g>
-            ) : (
+            ))}
+          {drawn
+            .filter(one => one.variant === 'outline')
+            .map(({key, color, shares}) => (
               <path
                 key={key}
                 d={outline(shares)}
@@ -247,17 +260,15 @@ export const OverlaidHistogram: React.FC<OverlaidHistogramProps> = ({
                 strokeWidth={LINE_WIDTH}
                 strokeLinejoin="round"
               />
-            )
-          )}
+            ))}
           {markerValue !== null && (
             <line
               x1={xScale(markerValue)}
               x2={xScale(markerValue)}
               y1={0}
               y2={innerHeight}
-              stroke={INK}
-              strokeWidth={LINE_WIDTH}
-              strokeDasharray={MARKER_DASH}
+              stroke={ENSEMBLE_MARKER_COLOR}
+              strokeWidth={MARKER_WIDTH}
             />
           )}
           <AxisLeft
@@ -299,9 +310,9 @@ export const OverlaidHistogram: React.FC<OverlaidHistogramProps> = ({
           paddingLeft: MARGIN.left,
         }}
       >
-        {series.map(({key, label, color}) => (
+        {drawn.map(({key, label, color, variant: drawnAs}) => (
           <span key={key} style={{display: 'inline-flex', alignItems: 'center', gap: 6}}>
-            <SeriesSwatch color={color} variant={variant} />
+            <SeriesSwatch color={color} variant={drawnAs} />
             <ThemeText size="1" style={{color: INK}}>
               {label}
             </ThemeText>
@@ -309,7 +320,11 @@ export const OverlaidHistogram: React.FC<OverlaidHistogramProps> = ({
         ))}
         {marker && markerValue !== null && (
           <span style={{display: 'inline-flex', alignItems: 'center', gap: 6}}>
-            <SeriesSwatch color={INK} variant="outline" dash={MARKER_DASH} />
+            <SeriesSwatch
+              color={ENSEMBLE_MARKER_COLOR}
+              variant="outline"
+              lineWidth={MARKER_WIDTH}
+            />
             <ThemeText size="1" style={{color: INK}}>
               {marker.label}: {formatValue(markerValue)}
             </ThemeText>
@@ -332,9 +347,9 @@ export const OverlaidHistogram: React.FC<OverlaidHistogramProps> = ({
           <ThemeText size="1" weight="bold" as="div" style={{color: INK}}>
             {binLabel(hovered)}
           </ThemeText>
-          {series.map(({key, label, color, shares}) => (
+          {drawn.map(({key, label, color, shares, variant: drawnAs}) => (
             <div key={key} style={{display: 'flex', alignItems: 'center', gap: 6}}>
-              <SeriesSwatch color={color} variant={variant} />
+              <SeriesSwatch color={color} variant={drawnAs} />
               <ThemeText size="1" style={{color: INK}}>
                 {label}: {((shares[hovered] ?? 0) * 100).toFixed(1)}%
               </ThemeText>

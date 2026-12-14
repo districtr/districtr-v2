@@ -1,13 +1,11 @@
 'use client';
-import {Flex, Link, Text} from '@radix-ui/themes';
-import {ENSEMBLE_SERIES_COLORS, SeriesSwatch} from '@components/EnsembleModal';
+import {Link, Text} from '@radix-ui/themes';
 import {useEnsembleStore} from '@store/ensembleStore';
 import type {EnsembleReference} from '@/app/hooks/useEnsembleReference';
 
 /**
- * What the panel compares this plan against: the module's collections of
- * computer-drawn plans, each named with the colour its bars take in the
- * charts below and with what its configuration prefers.
+ * What the panel compares this plan against, in one sentence, with the way
+ * into the dialog that explains the collections.
  *
  * A plan with unassigned units, or with a district count the ensemble was never
  * drawn for, has no place in the distributions: the control reduces to one
@@ -36,27 +34,10 @@ export const EnsembleControl: React.FC<{ensemble: EnsembleReference}> = ({ensemb
   const countText = presets.length === 1 ? 'one collection' : `${presets.length} collections`;
 
   return (
-    <Flex direction="column" gap="1" mt="2">
-      <Text size="1" as="p">
-        Your plan is compared with {countText}
-        {sizeText}, drawn by a computer for the same map.{' '}
-        {presets.length > 1 &&
-          'The collections differ in how strongly the computer prefers district boundaries that follow the lines of counties and of county subdivisions.'}
-      </Text>
-      {presets.map((option, position) => (
-        <Flex key={option.key} align="start" gap="2">
-          <SeriesSwatch
-            color={ENSEMBLE_SERIES_COLORS[position % ENSEMBLE_SERIES_COLORS.length]}
-            variant="fill"
-          />
-          <Text size="1">
-            <strong>{option.label}</strong>
-            {option.description ? ` ${option.description}.` : ''}
-          </Text>
-        </Flex>
-      ))}
+    <Text size="1" as="p" mt="2">
+      Your plan is compared with {countText}
+      {sizeText}, drawn by a computer for the same map.{' '}
       <Link
-        size="1"
         href="#"
         onClick={event => {
           event.preventDefault();
@@ -65,6 +46,6 @@ export const EnsembleControl: React.FC<{ensemble: EnsembleReference}> = ({ensemb
       >
         About these plans ▸
       </Link>
-    </Flex>
+    </Text>
   );
 };

@@ -50,9 +50,10 @@ def chain_cut_edges(
     """Repeat finished chains to count every plan's cut edges between blocks."""
     keys = configs or tuple(json.loads((Path(chains_dir) / "configs.json").read_text()))
     Path(out_dir).mkdir(parents=True, exist_ok=True)
+    segments = package.common_segments(Path(chains_dir), state, start)
     for key in keys:
         series = package.block_cut_edge_series(
-            Path(chains_dir), state, key, start, graph_npz, rustrecom
+            Path(chains_dir), state, key, start, graph_npz, rustrecom, segments
         )
         target = _cut_edges_file(out_dir, key, start)
         np.save(target, series)

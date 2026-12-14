@@ -12,6 +12,7 @@ import {
 } from './ensembleData';
 import type {EnsembleAnalysis, EnsemblePreset} from './ensembleTypes';
 import {ENSEMBLE_MODAL_TEXT, fillEnsembleText} from './ensembleModalText';
+import {ENSEMBLE_SERIES_COLORS, SeriesSwatch} from './OverlaidHistogram';
 import {SampleSection} from './SampleSection';
 import {SegmentThumbnail} from './SegmentThumbnail';
 
@@ -74,7 +75,17 @@ export interface EnsembleModalProps {
   evaluation?: DocumentEvaluation;
   /** Optional files the preset's folder holds, from the package index. */
   analysis?: EnsembleAnalysis;
+  /** What "county" means in this state, where the word needs explaining. */
+  countyNote?: string;
 }
+
+/** A preset's surcharges, as the sentence that follows its description. */
+const surchargeText = (preset: EnsemblePreset): string => {
+  const {county = 0, cousub = 0} = preset.region_weights ?? {};
+  return county || cousub
+    ? fillEnsembleText(ENSEMBLE_MODAL_TEXT.surcharges, {county, cousub})
+    : ENSEMBLE_MODAL_TEXT.noSurcharge;
+};
 
 /**
  * The explanation behind the ensemble comparison: how the plans are made, a
@@ -97,6 +108,7 @@ export const EnsembleModal: React.FC<EnsembleModalProps> = ({
   onPresetChange,
   evaluation,
   analysis,
+  countyNote,
 }) => {
   const [stepIndex, setStepIndex] = useState(0);
   const [animating, setAnimating] = useState(false);
@@ -171,6 +183,36 @@ export const EnsembleModal: React.FC<EnsembleModalProps> = ({
               </Select.Content>
             </Select.Root>
           </Flex>
+        )}
+        {presets.length > 1 && (
+          <Flex direction="column" gap="1" mb="3">
+            <Text size="2" as="p">
+              {ENSEMBLE_MODAL_TEXT.collectionsIntro}
+            </Text>
+            {presets.map((option, position) => (
+              <Flex key={option.key} align="start" gap="2">
+                <Flex align="center" style={{height: 'var(--line-height-2)'}}>
+                  <SeriesSwatch
+                    color={ENSEMBLE_SERIES_COLORS[position % ENSEMBLE_SERIES_COLORS.length]}
+                    variant="fill"
+                  />
+                </Flex>
+                <Text size="2">
+                  <strong>{option.label}</strong>
+                  {option.description ? ` ${option.description}. ` : ' '}
+                  {option.region_weights && surchargeText(option)}
+                </Text>
+              </Flex>
+            ))}
+            <Text size="2" as="p">
+              {ENSEMBLE_MODAL_TEXT.collectionsMechanism}
+            </Text>
+          </Flex>
+        )}
+        {countyNote && (
+          <Text size="2" as="p" mb="3">
+            {countyNote}
+          </Text>
         )}
 
         <Flex direction="column" pr="2">

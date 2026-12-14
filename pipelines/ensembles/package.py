@@ -4,9 +4,12 @@ The chains are generated outside this repo. A run folder holds ``configs.json``
 (the chain configurations), ``inputs/<state>.graph.json`` (the units, their
 adjacency and the starting plans) and, per state and configuration, one chain
 per starting plan: ``runs/<state>/<config>/start<i>.npz`` (per-plan series),
-``start<i>.plans.npz`` (stored plans) and ``start<i>.json`` (facts). The
-package takes one starting plan's chain from every configuration; each
-configuration becomes one preset.
+``start<i>.plans.npz`` (stored plans) and ``start<i>.json`` (facts). A chain
+is made in segments of equal length, each starting from the last plan of the
+one before; the files of segment k > 0 are named ``start<i>.seg<k>.npz`` and
+so on. The package takes one starting plan's chain from every configuration,
+joined over the segments all of them have finished; each configuration becomes
+one preset.
 
 Layout under the output folder:
 
@@ -14,10 +17,10 @@ Layout under the output folder:
 - ``histograms.json`` — the panel's metrics on bins every preset shares, so
   their histograms can be drawn over each other.
 - ``<preset>/summary.json`` — distributions of the series the chains recorded.
-- ``<preset>/segment.json`` and ``thumbs/NNN.svg`` — the stored run of
-  consecutive plans, one district map per plan.
-- ``<preset>/sample.json`` — the stored random plans: plan numbers, the panel's
-  metrics and every assignment.
+- ``<preset>/segment.json`` and ``thumbs/NNN.svg`` — the last segment's stored
+  run of consecutive plans, one district map per plan.
+- ``<preset>/sample.json`` — stored random plans from the whole chain: plan
+  numbers, the panel's metrics and every assignment.
 - ``<preset>/geometry.json`` — unit outlines a sampled assignment is drawn with.
 - ``<preset>/manifest.json`` — the chain's facts.
 
@@ -61,6 +64,10 @@ MAX_BINS = 40
 # this plus the zone number (``decodeAssignment`` in the app).
 ZONE_CHAR_OFFSET = 48
 MAX_ZONE = 126 - ZONE_CHAR_OFFSET
+# Every segment of a chain stores this many random plans; the package keeps
+# about as many for the whole chain, spread evenly over the stored ones, so
+# ``sample.json`` does not grow with the chain.
+SAMPLE_PLANS = 1000
 
 # Freedom to Vote Act (S.2747) proportionality test, as the app's evaluation panel
 # applies it (app/src/app/utils/elections.ts, EvalPanel/PartisanSection.tsx).
@@ -135,12 +142,76 @@ def _write_json(path: Path, data: dict, indent: int | None = None) -> None:
     path.write_text(json.dumps(data, indent=indent, separators=separators))
 
 
-def load_chain(chains_dir: Path, state: str, config: str, start: int) -> dict:
-    stem = chains_dir / "runs" / state / config / f"start{start}"
+def _segment_file(folder: Path, start: int, segment: int, kind: str) -> Path:
+    name = f"start{start}" if segment == 0 else f"start{start}.seg{segment}"
+    return folder / f"{name}.{kind}"
+
+
+def finished_segments(chains_dir: Path, state: str, config: str, start: int) -> int:
+    """How many segments of a chain are finished, counted from segment 0."""
+    folder = chains_dir / "runs" / state / config
+    count = 0
+    while _segment_file(folder, start, count, "json").exists():
+        count += 1
+    return count
+
+
+def common_segments(chains_dir: Path, state: str, start: int) -> int:
+    """The segments that chain ``start`` of every configuration has finished."""
+    configs = json.loads((chains_dir / "configs.json").read_text())
+    return min(finished_segments(chains_dir, state, key, start) for key in configs)
+
+
+def load_chain(
+    chains_dir: Path, state: str, config: str, start: int, segments: int | None = None
+) -> dict:
+    """A chain's first ``segments`` segments (every finished one when None) as
+    one chain: the facts of segment 0 with ``n_plans`` of the whole, every
+    segment's facts, the joined per-plan series, and the stored plans.
+
+    The random plans are thinned to about ``SAMPLE_PLANS`` over the whole
+    chain; the consecutive plans are the last segment's.
+    """
+    folder = chains_dir / "runs" / state / config
+    count = finished_segments(chains_dir, state, config, start)
+    if segments is not None:
+        if segments > count:
+            raise ValueError(
+                f"{folder}: start {start} has {count} segments, not {segments}"
+            )
+        count = segments
+    if count == 0:
+        raise FileNotFoundError(f"{folder}: no finished chain from start {start}")
+    facts = [
+        json.loads(_segment_file(folder, start, k, "json").read_text())
+        for k in range(count)
+    ]
+    series = [np.load(_segment_file(folder, start, k, "npz")) for k in range(count)]
+    plans = [
+        np.load(_segment_file(folder, start, k, "plans.npz")) for k in range(count)
+    ]
+    numbers = np.concatenate([p["random_plan_numbers"] for p in plans])
+    keep = np.unique(
+        np.linspace(0, len(numbers) - 1, min(len(numbers), SAMPLE_PLANS)).round()
+    ).astype(np.int64)
     return {
-        "facts": json.loads(stem.with_suffix(".json").read_text()),
-        "series": np.load(stem.with_suffix(".npz")),
-        "plans": np.load(f"{stem}.plans.npz"),
+        "facts": {**facts[0], "n_plans": sum(f["n_plans"] for f in facts)},
+        "segments": facts,
+        "series": {
+            name: np.concatenate([part[name] for part in series])
+            for name in series[0].files
+            if name != "elections"
+        },
+        "plans": {
+            "node_ids": plans[0]["node_ids"],
+            "random_plan_numbers": numbers[keep],
+            "random_plans": np.concatenate([p["random_plans"] for p in plans])[keep],
+            "consecutive_plan_numbers": plans[-1]["consecutive_plan_numbers"],
+            "consecutive_plans": plans[-1]["consecutive_plans"],
+        },
+        "last_plans": [
+            p["last_plan"] if "last_plan" in p.files else None for p in plans
+        ],
     }
 
 
@@ -182,66 +253,103 @@ def block_cut_edge_series(
     start: int,
     graph_npz: str | Path,
     rustrecom: str | Path,
+    segments: int | None = None,
 ) -> np.ndarray:
     """Every plan's cut edges counted between blocks, from a repeat of the chain.
 
     A chain records its cut edges between VTDs and stores few of its plans. The
-    chain program repeats a chain plan for plan from the same inputs and seed,
-    so the plans are regenerated here and counted over the combined graph's
-    block adjacencies. The repeat's own count between VTDs must equal the
-    recorded one at every plan.
+    chain program repeats a segment plan for plan from the same starting plan
+    and seed, so the plans are regenerated here, segment after segment, and
+    counted over the combined graph's block adjacencies. The repeat's own count
+    between VTDs must equal the recorded one at every plan, and its last plan
+    of a segment the stored one.
     """
-    chain = load_chain(chains_dir, state, config, start)
-    facts, recorded = chain["facts"], chain["series"]["cut_edges"]
-    n = facts["n_plans"]
+    chain = load_chain(chains_dir, state, config, start, segments)
+    recorded = chain["series"]["cut_edges"]
     graph_json = chains_dir / "inputs" / f"{state}.graph.json"
-    nodes = json.loads(graph_json.read_text())["nodes"]
+    document = json.loads(graph_json.read_text())
+    nodes = document["nodes"]
     node_ids = np.array([node["id"] for node in nodes])
     if node_ids.tolist() != chain["plans"]["node_ids"].tolist():
         raise ValueError(f"{graph_json} lists other units than the chain's plans")
     adjacencies = BlockAdjacencies(node_ids, graph_npz)
     assign = np.array([node[f"start_{start}"] for node in nodes], dtype=np.int64)
-    assign -= assign.min()
-    series = np.empty(n, np.int32)
+    first_zone = int(assign.min())
+    assign -= first_zone
+    series = np.empty(chain["facts"]["n_plans"], np.int32)
 
-    def record(i: int, reported: int) -> None:
-        if reported != recorded[i]:
+    def check(plan: int, reported: int) -> None:
+        if reported != recorded[plan]:
             raise ValueError(
-                f"plan {i}: the repeat counts {reported} cut edges between VTDs, "
-                f"the recorded chain {recorded[i]}"
+                f"plan {plan}: the repeat counts {reported} cut edges between VTDs, "
+                f"the recorded chain {recorded[plan]}"
             )
-        series[i] = adjacencies.cut(assign)
 
-    config_doc = {**facts["rustrecom_config"], "graph_json": str(graph_json.resolve())}
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump(config_doc, f)
-    process = subprocess.Popen(
-        [str(rustrecom), "chain", "--config", f.name],
-        stdout=subprocess.PIPE,
-        bufsize=1 << 20,
-    )
-    i = -1
-    try:
-        for line in process.stdout:
-            if line.startswith(b'{"step"'):
-                step = json.loads(line)["step"]
-                i += 1
-                first, second = step["dists"]
-                assign[step["nodes"][0]] = first
-                assign[step["nodes"][1]] = second
-                record(i, step["num_cut_edges"])
-            elif line.startswith(b'{"init"'):
-                i = 0
-                record(0, json.loads(line)["init"]["num_cut_edges"])
-    finally:
-        if process.poll() is None and i + 1 != n:
-            process.kill()
-        code = process.wait()
-        os.unlink(f.name)
-    if code != 0 or i + 1 != n:
-        raise RuntimeError(
-            f"Chain ended with exit code {code} after {i + 1} of {n} plans"
+    done = 0
+    for segment, (facts, last_plan) in enumerate(
+        zip(chain["segments"], chain["last_plans"])
+    ):
+        n = facts["n_plans"]
+        config_doc = {
+            **facts["rustrecom_config"],
+            "graph_json": str(graph_json.resolve()),
+        }
+        temporary = []
+        if segment:
+            # A later segment starts from the plan the repeat has reached.
+            for node, zone in zip(nodes, assign.tolist()):
+                node[config_doc["assignment_col"]] = zone + first_zone
+            with tempfile.NamedTemporaryFile(
+                "w", suffix=".graph.json", delete=False
+            ) as g:
+                json.dump(document, g)
+            temporary.append(g.name)
+            config_doc["graph_json"] = g.name
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(config_doc, f)
+        temporary.append(f.name)
+        process = subprocess.Popen(
+            [str(rustrecom), "chain", "--config", f.name],
+            stdout=subprocess.PIPE,
+            bufsize=1 << 20,
         )
+        # The chain program reports its starting plan first. That is plan 0 of
+        # segment 0, and the last plan of the segment before for a later one.
+        i = done - 1
+        try:
+            for line in process.stdout:
+                if line.startswith(b'{"step"'):
+                    step = json.loads(line)["step"]
+                    i += 1
+                    first, second = step["dists"]
+                    assign[step["nodes"][0]] = first
+                    assign[step["nodes"][1]] = second
+                    check(i, step["num_cut_edges"])
+                    series[i] = adjacencies.cut(assign)
+                elif line.startswith(b'{"init"'):
+                    reported = json.loads(line)["init"]["num_cut_edges"]
+                    if segment == 0:
+                        i = 0
+                        check(0, reported)
+                        series[0] = adjacencies.cut(assign)
+                    else:
+                        check(done - 1, reported)
+        finally:
+            if process.poll() is None and i + 1 != done + n:
+                process.kill()
+            code = process.wait()
+            for path in temporary:
+                os.unlink(path)
+        if code != 0 or i + 1 != done + n:
+            raise RuntimeError(
+                f"Segment {segment} ended with exit code {code} after "
+                f"{i + 1 - done} of {n} plans"
+            )
+        if last_plan is not None and not np.array_equal(last_plan, assign + first_zone):
+            raise ValueError(
+                f"segment {segment}: the repeat ends on another plan than the stored one"
+            )
+        done += n
     return series
 
 
@@ -451,6 +559,29 @@ def summary(chain: dict, block_cut_edges: np.ndarray) -> dict:
     return out
 
 
+COUNTY_NOTES = {
+    "ct": (
+        "Connecticut has no county governments. “County” here means one of the "
+        "state's eight historical counties, the county units of the 2020 Census."
+    ),
+}
+"""Per state, what "county" means where the word needs explaining."""
+
+
+def preset_label(region_weights: dict) -> str:
+    """A configuration's name in a reader's words: the kind of line its region
+    weights favor most."""
+    county = region_weights.get("county", 0)
+    cousub = region_weights.get("cousub", 0)
+    if not county and not cousub:
+        return "No boundary focus"
+    if county == cousub:
+        return "County and subdivision boundary focused"
+    return (
+        "County boundary focused" if county > cousub else "Subdivision boundary focused"
+    )
+
+
 def preset_description(region_weights: dict) -> str:
     """What a configuration's region weights favor, in a reader's words: the
     end of a sentence that starts with the collection's name."""
@@ -502,23 +633,18 @@ def sample(chain: dict, series: dict, adjacencies: BlockAdjacencies) -> dict:
 # ── Maps ──────────────────────────────────────────────────────────────────────
 
 
-def utm_crs(gdf: gpd.GeoDataFrame) -> str:
-    """The WGS 84 / UTM zone most of ``gdf``'s units fall in, as an EPSG code: the
-    projection the app's evaluation measures compactness in
-    (``backend/app/evaluation/context.py``, ``STATE_UTM_EPSG``, which applies this
-    rule per state). UTM is conformal, so shapes keep their proportions."""
-    points = gdf.geometry.representative_point().to_crs("EPSG:4326")
-    zones = np.floor((points.x.to_numpy() + 180) / 6).astype(int) % 60 + 1
-    zone = int(np.bincount(zones).argmax())
-    north = float(np.median(points.y.to_numpy())) >= 0
-    return f"EPSG:{(32600 if north else 32700) + zone}"
-
-
 def load_coverage(vtd_gpkg: str | Path, node_ids: np.ndarray) -> np.ndarray:
-    """VTD polygons in the module's UTM zone (``utm_crs``), in ``node_ids`` order."""
+    """VTD polygons for drawing, in ``node_ids`` order: longitude and latitude,
+    with longitude shrunk by the cosine of the state's middle latitude so that
+    distances east-west and north-south are drawn at one scale there. Meridians
+    and parallels stay straight and at right angles, so a border that follows
+    them is drawn straight."""
     gdf = gpd.read_file(vtd_gpkg, layer=_gpkg_layer_name(vtd_gpkg))
     gdf = gdf[["path", "geometry"]].set_index("path")
-    return gdf.to_crs(utm_crs(gdf)).loc[node_ids].geometry.to_numpy()
+    coverage = gdf.to_crs("EPSG:4326").loc[node_ids].geometry.to_numpy()
+    _, south, _, north = shapely.total_bounds(coverage)
+    shrink = float(np.cos(np.radians((south + north) / 2)))
+    return shapely.transform(coverage, lambda xy: xy * [shrink, 1.0])
 
 
 class DistrictDissolver:
@@ -640,8 +766,9 @@ def write_package(
     coverage = bounds = geometry = adjacencies = None
     by_preset, entries, elections = {}, [], None
 
+    segments = common_segments(chains_dir, state, start)
     for key, config in configs.items():
-        chain = load_chain(chains_dir, state, key, start)
+        chain = load_chain(chains_dir, state, key, start, segments)
         facts, plans = chain["facts"], chain["plans"]
         cut_edges = block_cut_edges[key]
         if len(cut_edges) != facts["n_plans"]:
@@ -686,14 +813,23 @@ def write_package(
                 "chain": {
                     k: v for k, v in facts.items() if k not in ("series", "kept_plans")
                 },
+                "segments": [
+                    {
+                        "plans": f["n_plans"],
+                        "rng_seed": f["rustrecom_config"]["rng_seed"],
+                    }
+                    for f in chain["segments"]
+                ],
             },
             indent=1,
         )
+        region_weights = config.get("region_weights", {})
         entries.append(
             {
                 "key": key,
-                "label": config["label"],
-                "description": preset_description(config.get("region_weights", {})),
+                "label": preset_label(region_weights),
+                "description": preset_description(region_weights),
+                "region_weights": region_weights,
                 "default": key == (default_preset or next(iter(configs))),
                 "n_plans": facts["n_plans"],
                 "generated_at": generated_at,
@@ -707,11 +843,10 @@ def write_package(
         "cut_edges": {"unit_type": "block"},
     }
     _write_json(out / "histograms.json", histograms(by_preset, extras))
-    _write_json(
-        out / "index.json",
-        {"module_slug": module_slug, "histograms": True, "presets": entries},
-        indent=1,
-    )
+    index = {"module_slug": module_slug, "histograms": True, "presets": entries}
+    if state in COUNTY_NOTES:
+        index["county_note"] = COUNTY_NOTES[state]
+    _write_json(out / "index.json", index, indent=1)
     return out
 
 

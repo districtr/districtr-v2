@@ -18,6 +18,9 @@ export interface EnsemblePreset {
   /** What the configuration prefers, as the end of a sentence that starts
    * with the label. */
   description?: string;
+  /** The surcharge the configuration puts on tree edges that cross each kind
+   * of line (`county`, `cousub`); empty for a configuration with none. */
+  region_weights?: Record<string, number>;
   /** The preset offered before the reader chooses one. */
   default: boolean;
   n_plans: number;
@@ -45,6 +48,8 @@ export interface EnsembleIndex {
   module_slug: string;
   /** The package holds `histograms.json`. */
   histograms?: boolean;
+  /** What "county" means in this state, where the word needs explaining. */
+  county_note?: string;
   presets: EnsemblePreset[];
 }
 

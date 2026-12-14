@@ -11,6 +11,12 @@ export const ENSEMBLE_MODAL_TEXT = {
   subtitle:
     'Your plan is compared with collections of plans drawn by a computer for the same map. This page shows one collection at a time.',
   presetSelectLabel: 'Collection shown here:',
+  collectionsIntro:
+    'The collections differ in how strongly the computer prefers district boundaries that follow county lines and county subdivision lines. County subdivisions are the towns, townships and similar units a county is divided into.',
+  collectionsMechanism:
+    'How the preference works: to redraw the boundary between two districts, the computer gives every link between two neighbouring units a random weight between 0 and 1 and joins the units into a tree using the lightest links. A link that crosses a county line or a county subdivision line gets a surcharge added to its weight, so the tree crosses those lines less often and the new boundary tends to follow them. A larger surcharge means a stronger preference.',
+  surcharges: 'Surcharge: {county} on county lines, {cousub} on county subdivision lines.',
+  noSurcharge: 'No surcharge on either kind of line.',
 
   methodologyHeading: 'How the plans are made',
   methodologyParagraphs: [
@@ -40,7 +46,7 @@ export const ENSEMBLE_MODAL_TEXT = {
 
   plansHeading: 'A hundred plans at random',
   plansIntro:
-    'The chain kept {stored} of its {plans} plans, chosen at random. Here are {count} of those {stored}. For each score, the black line is the histogram of these {count} plans and the coloured line is the histogram of all {plans} plans.',
+    'The chain kept {stored} of its {plans} plans, chosen at random. Here are {count} of those {stored}. For each score, the filled bars are the histogram of all {plans} plans and the black line is the histogram of these {count} plans.',
   plansAnotherSample: 'Draw another hundred',
   plansSampleCaption: 'Sampled plan {n} of {count}',
   plansSampleNote: 'Plan {step} of the chain.',

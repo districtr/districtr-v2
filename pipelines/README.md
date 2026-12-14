@@ -93,10 +93,18 @@ runs/<state>/<config>/start<i>.json    facts: plan count, elections, statewide v
                                        the chain program's configuration
 ```
 
+A chain is made in segments of equal length. Each segment starts from the last
+plan of the one before it and has its own seed, so a chain is extended by
+adding segments. The three files above are segment 0; segment k is
+`start<i>.seg<k>.npz`, `.plans.npz` and `.json`. Every segment stores its own
+plans, and its `last_plan`. The commands join the segments that the packaged
+chain of every configuration has finished.
+
 The series read are `cut_edges`, `county_splits`, `polsby_popper_mean`,
 `polsby_popper_min` and `dem_seats` (plans × elections). The stored plans are
 `random_plans` with `random_plan_numbers`, and `consecutive_plans` with
-`consecutive_plan_numbers`; district labels are the app's 1-based zone numbers.
+`consecutive_plan_numbers`; plan numbers count along the whole chain, and
+district labels are the app's 1-based zone numbers.
 
 ### Commands
 
@@ -106,8 +114,9 @@ configuration; each configuration becomes one preset.
 ```bash
 # 1. Cut edges counted between blocks, the unit the app reports for a module
 #    with a block layer. A chain records its cut edges between VTDs and stores
-#    few of its plans, so the chains are repeated with the chain program they
-#    ran with; a repeat that departs from the recorded chain stops the command.
+#    few of its plans, so the chains are repeated, segment after segment, with
+#    the chain program they ran with; a repeat that departs from the recorded
+#    chain stops the command.
 python cli.py ensembles chain-cut-edges \
     --chains-dir <run folder> --state co \
     --graph-npz ../data/graphs/co_districtr_view_v2.npz \
@@ -129,8 +138,8 @@ python cli.py ensembles publish \
     --alias co_custom_districts_v2 --dry-run
 ```
 
-On Colorado (1,000,000 plans per chain) step 1 takes about seven minutes per
-chain and step 2 about one minute.
+On Colorado step 1 takes about seven minutes per chain for every 1,000,000
+plans, and step 2 about one minute.
 
 ### Package
 
@@ -138,13 +147,13 @@ Under `../data/ensembles/<module-slug>/package/`:
 
 | File | Content |
 | --- | --- |
-| `index.json` | Module slug and one preset per configuration: `key`, `label`, `description` (what its region weights prefer, in a reader's words), `default`, `n_plans`, `analysis: {sample, geometry}` |
+| `index.json` | Module slug and one preset per configuration: `key`, `label` and `description` (what its region weights prefer, in a reader's words), `region_weights`, `default`, `n_plans`, `analysis: {sample, geometry}`; `county_note` for a state whose counties need explaining (Connecticut) |
 | `histograms.json` | The panel's four metrics on bins every preset shares: `edges`, `step` (lattice step, or null for a continuous metric) and `counts` per preset |
 | `<preset>/summary.json` | Distributions of seats and disproportionality per election, mean disproportionality, split counties, cut edges, and Polsby-Popper mean and minimum; the share of plans passing the Freedom to Vote Act test |
-| `<preset>/segment.json`, `thumbs/NNN.svg` | The stored consecutive plans: their plan numbers and one district map each |
-| `<preset>/sample.json` | The stored random plans: plan numbers, the four metrics, and assignments (one character per unit, code 48 + zone) |
+| `<preset>/segment.json`, `thumbs/NNN.svg` | The last segment's stored consecutive plans: their plan numbers and one district map each. Every map in the package is drawn in longitude and latitude, never in a projection used for measuring |
+| `<preset>/sample.json` | About 1,000 of the stored random plans, spread over the whole chain: plan numbers, the four metrics, and assignments (one character per unit, code 48 + zone) |
 | `<preset>/geometry.json` | Unit outlines as SVG paths, in the assignments' unit order |
-| `<preset>/manifest.json` | The chain's facts |
+| `<preset>/manifest.json` | The chain's facts, and every segment's plan count and seed |
 
 The four charted metrics are `mean_disproportionality`, `county_splits`,
 `polsby_popper_mean` and `cut_edges`. Mean disproportionality is one number per

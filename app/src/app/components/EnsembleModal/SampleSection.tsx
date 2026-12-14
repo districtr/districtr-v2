@@ -186,6 +186,7 @@ export const SampleSection: React.FC<SampleSectionProps> = ({
                             }),
                             color: presetColor,
                             shares: runShares,
+                            variant: 'fill',
                           },
                           {
                             key: 'sample',

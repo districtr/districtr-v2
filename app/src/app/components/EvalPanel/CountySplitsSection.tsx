@@ -173,6 +173,11 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
             districts. Let&apos;s say a county is a <strong>small county</strong> (with respect to a
             districting plan) if its population is smaller than the ideal size of a district.
           </Text>
+          {ensemble.index?.county_note && (
+            <Text size="2" mb="3" as="p">
+              {ensemble.index.county_note}
+            </Text>
+          )}
 
           {!isSingleCounty && (
             <Flex align="center" gap="2" mb="3" justify="end">

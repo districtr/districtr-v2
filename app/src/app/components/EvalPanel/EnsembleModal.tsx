@@ -46,6 +46,7 @@ export const EnsembleModal: React.FC<EnsembleModalProps> = ({
       onPresetChange={ensemble.selectPreset}
       evaluation={evaluation}
       analysis={preset.analysis}
+      countyNote={index.county_note}
     />
   );
 };

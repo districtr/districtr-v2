@@ -135,22 +135,22 @@ def test_thumbnail_svg_draws_one_coloured_path_per_district():
     assert paths[0].get("d").startswith("M") and " 500" in paths[0].get("d")
 
 
-def test_utm_crs_takes_the_zone_most_units_fall_in():
-    # Two units in zone 13 (Colorado's), one across the line in zone 14.
+def test_load_coverage_draws_in_longitude_and_latitude(tmp_path):
+    # Two units between the same parallels and meridians, sixty degrees north.
     gdf = gpd.GeoDataFrame(
-        geometry=[
-            box(-106, 39, -105.5, 39.5),
-            box(-105.5, 39, -105, 39.5),
-            box(-102, 39, -101.5, 39.5),
-        ],
-        crs="EPSG:4326",
+        {"path": ["west", "east"]},
+        geometry=[box(-106, 59, -105, 61), box(-105, 59, -104, 61)],
+        crs="EPSG:4269",
     )
-    assert package.utm_crs(gdf) == "EPSG:32613"
+    gpkg = tmp_path / "zz_districtr_vtd_view_v2.gpkg"
+    gdf.to_file(gpkg, layer=package._gpkg_layer_name(gpkg), driver="GPKG")
 
+    east, west = package.load_coverage(gpkg, np.array(["east", "west"]))
 
-def test_utm_crs_uses_the_southern_series_below_the_equator():
-    gdf = gpd.GeoDataFrame(geometry=[box(-70, -34, -69, -33)], crs="EPSG:4326")
-    assert package.utm_crs(gdf) == "EPSG:32719"
+    half = np.cos(np.radians(60))
+    assert np.allclose(west.bounds, (-106 * half, 59, -105 * half, 61))
+    assert np.allclose(east.bounds, (-105 * half, 59, -104 * half, 61))
+    assert np.isclose(west.area, west.envelope.area)
 
 
 def test_thumbnail_svg_simplifies_until_it_fits():
@@ -321,6 +321,19 @@ def test_histograms_count_every_preset_on_the_same_bins():
     assert metric["unit_type"] == "x"
 
 
+def test_preset_label_names_the_favored_line():
+    assert package.preset_label({"county": 0.5, "cousub": 0.3}) == (
+        "County boundary focused"
+    )
+    assert package.preset_label({"county": 0.3, "cousub": 0.5}) == (
+        "Subdivision boundary focused"
+    )
+    assert package.preset_label({"county": 0.5, "cousub": 0.5}) == (
+        "County and subdivision boundary focused"
+    )
+    assert package.preset_label({}) == "No boundary focus"
+
+
 def test_preset_description_names_the_larger_weight_first():
     assert package.preset_description({"county": 0.5, "cousub": 0.3}) == (
         "prefers district boundaries that follow county lines most, "
@@ -360,12 +373,21 @@ PLANS = np.array(
 )
 
 
-def _write_run(tmp_path, configs=("first", "second")):
-    """A run folder with one six-plan chain per configuration."""
+REGION_WEIGHTS = {"first": {"county": 0.5, "cousub": 0.3}, "second": {}}
+
+
+def _write_run(tmp_path, configs=("first", "second"), segmented=False):
+    """A run folder with one six-plan chain per configuration, in one segment
+    or in two segments of three plans."""
     chains = tmp_path / "chains"
     (chains / "inputs").mkdir(parents=True)
     (chains / "configs.json").write_text(
-        json.dumps({key: {"label": key.title()} for key in configs})
+        json.dumps(
+            {
+                key: {"label": key.title(), "region_weights": REGION_WEIGHTS[key]}
+                for key in configs
+            }
+        )
     )
     nodes = [{"id": unit, "start_0": int(zone)} for unit, zone in zip(UNITS, PLANS[0])]
     (chains / "inputs" / "zz.graph.json").write_text(json.dumps({"nodes": nodes}))
@@ -373,50 +395,68 @@ def _write_run(tmp_path, configs=("first", "second")):
     vtd_cut = np.array(
         [(plan[:-1] != plan[1:]).sum() for plan in PLANS], dtype=np.int32
     )
+    series = {
+        "cut_edges": vtd_cut,
+        "county_splits": np.array([0, 1, 1, 0, 0, 1], dtype=np.int32),
+        "polsby_popper_mean": np.linspace(0.2, 0.4, n).astype(np.float32),
+        "polsby_popper_min": np.linspace(0.1, 0.3, n).astype(np.float32),
+        "dem_seats": np.array(
+            [[1, 1], [2, 1], [1, 0], [1, 1], [1, 1], [2, 2]], dtype=np.int8
+        ),
+        "rep_seats": np.array(
+            [[1, 1], [0, 1], [1, 2], [1, 1], [1, 1], [0, 0]], dtype=np.int8
+        ),
+    }
+    # (file stem, plans of the segment, random plans, consecutive plans)
+    segments = (
+        [
+            ("start0", range(0, 3), [1], [1, 2]),
+            ("start0.seg1", range(3, 6), [4], [3, 4]),
+        ]
+        if segmented
+        else [("start0", range(0, n), [1, 4], [2, 3])]
+    )
     for key in configs:
         folder = chains / "runs" / "zz" / key
         folder.mkdir(parents=True)
-        np.savez(
-            folder / "start0.npz",
-            elections=np.array(["pres_20", "sen_20"]),
-            cut_edges=vtd_cut,
-            county_splits=np.array([0, 1, 1, 0, 0, 1], dtype=np.int32),
-            polsby_popper_mean=np.linspace(0.2, 0.4, n).astype(np.float32),
-            polsby_popper_min=np.linspace(0.1, 0.3, n).astype(np.float32),
-            dem_seats=np.array(
-                [[1, 1], [2, 1], [1, 0], [1, 1], [1, 1], [2, 2]], dtype=np.int8
-            ),
-            rep_seats=np.array(
-                [[1, 1], [0, 1], [1, 2], [1, 1], [1, 1], [0, 0]], dtype=np.int8
-            ),
-        )
-        np.savez(
-            folder / "start0.plans.npz",
-            node_ids=np.array(UNITS),
-            random_plan_numbers=np.array([1, 4]),
-            random_plans=PLANS[[1, 4]],
-            consecutive_plan_numbers=np.array([2, 3]),
-            consecutive_plans=PLANS[[2, 3]],
-        )
-        facts = {
-            "state": "zz",
-            "config": key,
-            "label": key.title(),
-            "start": 0,
-            "n_plans": n,
-            "n_districts": 2,
-            "elections": ["pres_20", "sen_20"],
-            "statewide_dem": [600, 500],
-            "statewide_rep": [400, 500],
-            "series": {},
-            "kept_plans": {},
-            "rustrecom_config": {
-                "n_steps": n,
-                "rng_seed": 1,
+        for index, (stem, rows, at_random, consecutive) in enumerate(segments):
+            rows = list(rows)
+            np.savez(
+                folder / f"{stem}.npz",
+                elections=np.array(["pres_20", "sen_20"]),
+                **{name: values[rows] for name, values in series.items()},
+            )
+            kept = {
+                "node_ids": np.array(UNITS),
+                "random_plan_numbers": np.array(at_random),
+                "random_plans": PLANS[at_random],
+                "consecutive_plan_numbers": np.array(consecutive),
+                "consecutive_plans": PLANS[consecutive],
+            }
+            if segmented:
+                kept["last_plan"] = PLANS[rows[-1]]
+            np.savez(folder / f"{stem}.plans.npz", **kept)
+            chain_config = {
+                "n_steps": len(rows) + (index > 0),
+                "rng_seed": 1 + 1000 * index,
                 "graph_json": "inputs/zz.graph.json",
-            },
-        }
-        (folder / "start0.json").write_text(json.dumps(facts))
+                "assignment_col": "segment_start" if index else "start_0",
+            }
+            facts = {
+                "state": "zz",
+                "config": key,
+                "label": key.title(),
+                "start": 0,
+                "n_plans": len(rows),
+                "n_districts": 2,
+                "elections": ["pres_20", "sen_20"],
+                "statewide_dem": [600, 500],
+                "statewide_rep": [400, 500],
+                "series": {},
+                "kept_plans": {},
+                "rustrecom_config": chain_config,
+            }
+            (folder / f"{stem}.json").write_text(json.dumps(facts))
     gpkg = tmp_path / "zz_vtd.gpkg"
     gpd.GeoDataFrame(
         {"path": UNITS},
@@ -440,8 +480,10 @@ config = json.load(open(sys.argv[sys.argv.index("--config") + 1]))
 plans = {plans}
 def cut(plan):
     return sum(a != b for a, b in zip(plan, plan[1:]))
-print(json.dumps({{"init": {{"num_cut_edges": cut(plans[0])}}}}))
-for plan in plans[1:config["n_steps"]]:
+graph = json.load(open(config["graph_json"]))
+at = plans.index([node[config["assignment_col"]] for node in graph["nodes"]])
+print(json.dumps({{"init": {{"num_cut_edges": cut(plans[at])}}}}))
+for plan in plans[at + 1:at + config["n_steps"]]:
     zones = [z - 1 for z in plan]
     nodes = [[i for i, z in enumerate(zones) if z == d] for d in (0, 1)]
     print(json.dumps({{"step": {{"dists": [0, 1], "nodes": nodes, "num_cut_edges": cut(plan) + {offset}}}}}))
@@ -449,7 +491,8 @@ for plan in plans[1:config["n_steps"]]:
 
 
 def _chain_stub(tmp_path, offset=0):
-    """A stand-in for the chain program that replays ``PLANS``."""
+    """A stand-in for the chain program that replays ``PLANS`` from the plan
+    in the graph file's assignment column."""
     stub = tmp_path / "chain-stub"
     stub.write_text(
         CHAIN_STUB.format(python=sys.executable, plans=PLANS.tolist(), offset=offset)
@@ -477,6 +520,88 @@ def test_block_cut_edge_series_stops_when_the_repeat_departs_from_the_chain(tmp_
         )
 
 
+def test_load_chain_joins_the_segments_of_a_chain(tmp_path):
+    chains, _, _, _ = _write_run(tmp_path, segmented=True)
+    whole, _, _, _ = _write_run(tmp_path / "whole")
+
+    chain = package.load_chain(chains, "zz", "first", 0)
+    one = package.load_chain(whole, "zz", "first", 0)
+
+    assert chain["facts"]["n_plans"] == 6 and len(chain["segments"]) == 2
+    for name, values in one["series"].items():
+        assert chain["series"][name].tolist() == values.tolist()
+    assert chain["plans"]["random_plan_numbers"].tolist() == [1, 4]
+    assert chain["plans"]["random_plans"].tolist() == PLANS[[1, 4]].tolist()
+    assert chain["plans"]["consecutive_plan_numbers"].tolist() == [3, 4]
+    assert package.load_chain(chains, "zz", "first", 0, 1)["facts"]["n_plans"] == 3
+    assert package.common_segments(chains, "zz", 0) == 2
+
+
+def test_load_chain_thins_the_stored_random_plans(tmp_path, monkeypatch):
+    chains, _, _, _ = _write_run(tmp_path, segmented=True)
+    monkeypatch.setattr(package, "SAMPLE_PLANS", 1)
+
+    plans = package.load_chain(chains, "zz", "first", 0)["plans"]
+
+    assert plans["random_plan_numbers"].tolist() == [1]
+    assert plans["random_plans"].tolist() == PLANS[[1]].tolist()
+
+
+def test_block_cut_edge_series_repeats_every_segment(tmp_path):
+    chains, _, graph, block_cut = _write_run(tmp_path, segmented=True)
+
+    series = package.block_cut_edge_series(
+        chains, "zz", "first", 0, graph, _chain_stub(tmp_path)
+    )
+
+    assert series.tolist() == block_cut.tolist()
+
+
+def test_block_cut_edge_series_refuses_a_segment_ending_on_another_plan(tmp_path):
+    chains, _, graph, _ = _write_run(tmp_path, segmented=True)
+    stored = chains / "runs" / "zz" / "first" / "start0.plans.npz"
+    kept = dict(np.load(stored))
+    kept["last_plan"] = PLANS[4]
+    np.savez(stored, **kept)
+
+    with pytest.raises(ValueError, match="ends on another plan"):
+        package.block_cut_edge_series(
+            chains, "zz", "first", 0, graph, _chain_stub(tmp_path)
+        )
+
+
+def test_write_package_joins_a_segmented_chain(tmp_path, monkeypatch):
+    chains, gpkg, graph, block_cut = _write_run(tmp_path, segmented=True)
+    out = tmp_path / "package"
+    monkeypatch.setitem(package.COUNTY_NOTES, "zz", "What a county is here.")
+
+    package.write_package(
+        chains,
+        "zz",
+        0,
+        "zz_module",
+        gpkg,
+        graph,
+        {"first": block_cut, "second": block_cut},
+        out,
+    )
+
+    index = json.loads((out / "index.json").read_text())
+    assert index["presets"][0]["n_plans"] == 6
+    index = json.loads((out / "index.json").read_text())
+    assert index["county_note"] == "What a county is here."
+    segment = json.loads((out / "first" / "segment.json").read_text())
+    assert segment == {"start": 3, "steps": [{"plan": 3}, {"plan": 4}]}
+    sample = json.loads((out / "first" / "sample.json").read_text())
+    assert sample["plans"] == [1, 4]
+    manifest = json.loads((out / "first" / "manifest.json").read_text())
+    assert manifest["chain"]["n_plans"] == 6
+    assert manifest["segments"] == [
+        {"plans": 3, "rng_seed": 1},
+        {"plans": 3, "rng_seed": 1001},
+    ]
+
+
 def test_write_package_writes_every_file_the_app_reads(tmp_path):
     chains, gpkg, graph, block_cut = _write_run(tmp_path)
     out = tmp_path / "package"
@@ -495,14 +620,16 @@ def test_write_package_writes_every_file_the_app_reads(tmp_path):
     index = json.loads((out / "index.json").read_text())
     assert index["module_slug"] == "zz_module" and index["histograms"] is True
     assert [(p["key"], p["label"], p["default"]) for p in index["presets"]] == [
-        ("first", "First", True),
-        ("second", "Second", False),
+        ("first", "County boundary focused", True),
+        ("second", "No boundary focus", False),
     ]
     assert index["presets"][0]["n_plans"] == 6
+    assert index["presets"][0]["region_weights"] == {"county": 0.5, "cousub": 0.3}
     assert (
-        index["presets"][0]["description"]
+        index["presets"][1]["description"]
         == "has no preference for either kind of line"
     )
+    assert "county_note" not in index
     assert index["presets"][0]["analysis"] == {"sample": 2, "geometry": True}
 
     histograms = json.loads((out / "histograms.json").read_text())
@@ -552,6 +679,7 @@ def test_write_package_writes_every_file_the_app_reads(tmp_path):
     assert manifest["segment"] == {"start": 2, "length": 2}
     assert manifest["chain"]["config"] == "first"
     assert "kept_plans" not in manifest["chain"]
+    assert manifest["segments"] == [{"plans": 6, "rng_seed": 1}]
 
 
 def test_write_package_refuses_stored_plans_that_disagree_with_the_cut_edge_series(
