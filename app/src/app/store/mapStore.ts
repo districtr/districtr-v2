@@ -178,7 +178,8 @@ const syncCommunityDescriptionComment = ({
  * Boolean loading/rendering trackers that drive the global LoadingOverlay and view
  * transitions. Each is owned by the component that produces it:
  *  - documentLoading: a document fetch is in flight (useDocumentWithSync).
- *  - publicSourceLoaded: the public district source has loaded its data (PublicSource).
+ *  - publicSourceLoaded: the view page's map data has loaded (PublicSource for district
+ *    plans; useDocumentWithSync's assignment ingest for community maps).
  *  - metricsLoaded: the evaluation metrics have loaded (EvalPanel).
  */
 export interface LoadingStates {

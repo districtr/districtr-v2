@@ -24,6 +24,7 @@ import {isUUID} from '@/app/utils/metadata/isUUID';
 import {expandUUID, PRIVATE_EDIT_ID_PARAM} from '@/app/utils/map/editUrl';
 import {useRouter, useSearchParams} from 'next/navigation';
 import {MAP_ROUTES} from '@constants/document/routes';
+import {ViewLoadingPill} from '@components/Topbar/LoadingOverlay';
 
 interface CoiMapPageProps {
   isEditing: boolean;
@@ -110,9 +111,10 @@ const ChildCoiMapPage: React.FC<CoiMapPageProps> = ({isEditing, documentId}) => 
         className={`h-full relative w-full flex-1 flex flex-col lg:h-screen lg:h-dvh landscape:h-screen landscape:h-dvh`}
       >
         <Topbar />
-        <Flex direction="row" className="flex-1 min-h-0">
+        <Flex direction="row" className="flex-1 min-h-0 relative">
           <CoiMap />
           {showDemographicMap && <DemographicMap />}
+          <ViewLoadingPill />
         </Flex>
         <MobileToolbar />
         <MapTooltip />
