@@ -47,7 +47,18 @@ const interiorCenter = (
     }
   }
 
-  const result = polylabel(rings, 0.001);
+  // ponytail: precision is 4% of the outer ring's extent (never finer than
+  // 0.001°, so unit-sized polygons are unchanged): a label needn't sit on the
+  // exact pole, and big areas (Navajo Nation) were the slow case. If huge
+  // overlays still stall the worker, precompute label points in the pipeline.
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of rings[0]) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const result = polylabel(rings, Math.max(0.001, Math.max(maxX - minX, maxY - minY) / 25));
   const [x, y] = [result[0], result[1]];
   return {
     type: 'Feature',
