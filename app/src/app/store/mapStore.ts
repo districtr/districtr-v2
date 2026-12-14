@@ -304,8 +304,8 @@ export interface MapStore {
   exitBlockView: (lock?: boolean) => void;
   /**
    * Open the block view of an already-broken unit: its blocks become the
-   * captive IDs, and the map fits to and stays near the unit. Shared by a
-   * fresh break (handleShatter) and reopening a unit broken earlier.
+   * captive IDs, and the map fits to the unit. Shared by a fresh break
+   * (handleShatter) and reopening a unit broken earlier.
    */
   enterBlockView: (parentId: string) => Promise<void>;
   /**
@@ -1561,7 +1561,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       if (!children?.size) return;
       blockViewParents.add(parentId);
       // The whole unit's extent across loaded tiles: a clicked feature is only
-      // the piece in one tile. BlockModePill widens the view as more tiles load.
+      // the piece in one tile. BlockModePill's re-center also takes in pieces
+      // from tiles loaded later.
       const unitBbox = queryRenderedGeoIdBounds(getMapRef(), mapDocument, [parentId]);
 
       set({

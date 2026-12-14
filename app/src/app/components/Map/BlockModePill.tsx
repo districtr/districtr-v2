@@ -1,6 +1,7 @@
 'use client';
-import React, {useEffect} from 'react';
-import {InfoCircledIcon} from '@radix-ui/react-icons';
+import React, {useEffect, useState} from 'react';
+import {Crosshair2Icon, InfoCircledIcon} from '@radix-ui/react-icons';
+import {Button} from '@radix-ui/themes';
 import {useMapStore} from '@/app/store/mapStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
@@ -8,10 +9,13 @@ import {GEO_UNIT_SINGULAR_NAMES} from '@constants/document/geoUnits';
 import {MapPill} from './MapPill';
 import {type Bbox, padBbox, queryRenderedGeoIdBounds, widenBbox} from '@utils/map/fitBounds';
 
+const isBbox = (b: unknown): b is Bbox =>
+  Array.isArray(b) && b.length === 4 && b.every(n => typeof n === 'number');
+
 /**
  * Guides the break-into-blocks flow: prompts for a unit while the break tool
- * is armed, then (in block view) constrains the viewport to the captured
- * blocks and offers the exit. Escape exits block view, or disarms the break
+ * is armed, then (in block view) offers the exit, plus a re-center button
+ * while the unit is out of view. Escape exits block view, or disarms the break
  * tool before a unit is picked.
  */
 export const BlockModePill = () => {
@@ -26,80 +30,85 @@ export const BlockModePill = () => {
   const getMapRef = useMapStore(state => state.getMapRef);
   const inBlockView = captiveIds.size > 0;
 
-  // Constrain the viewport to the captured blocks (enterBlockView fits the map
-  // to their bbox via mapOptions.bounds; this keeps the user from wandering).
+  // Pan and zoom are free in block view; enterBlockView fits the map to the
+  // unit via mapOptions.bounds. Offer a way back once the unit is off screen.
+  const [unitOffscreen, setUnitOffscreen] = useState(false);
   useEffect(() => {
     const map = getMapRef();
-    if (!inBlockView || !map) return;
-    if (
-      !Array.isArray(bounds) ||
-      bounds.length !== 4 ||
-      !bounds.every(n => typeof n === 'number')
-    ) {
-      return;
-    }
-    let current = bounds as Bbox;
-    const constrain = () => {
-      // Full-bbox padding on each side, for context around the unit; the
-      // padded box also sets the minZoom floor below.
-      const maxBounds = padBbox(current, 1);
-      map.setMaxBounds(maxBounds);
-      // maxBounds only implicitly floors the zoom; the scroll handler keeps
-      // accumulating its target below that floor, so zooming back in must pay
-      // off the invisible overshoot first and feels stuck. An explicit minZoom
-      // clamps the scroll target too.
-      const fitZoom = map.cameraForBounds(maxBounds)?.zoom;
-      if (fitZoom !== undefined) map.setMinZoom(Math.max(0, fitZoom));
+    if (!inBlockView || !map || !isBbox(bounds)) return;
+    const [west, south, east, north] = bounds;
+    const fitZoom = map.cameraForBounds(bounds, {padding: 20})?.zoom ?? 0;
+    const check = () => {
+      const view = map.getBounds();
+      const outside =
+        east < view.getWest() ||
+        west > view.getEast() ||
+        north < view.getSouth() ||
+        south > view.getNorth();
+      // ponytail: "too far out" is a fixed 3 zoom levels below the entry fit,
+      // where the unit is a speck; measure its on-screen size if that misfires.
+      setUnitOffscreen(outside || map.getZoom() < fitZoom - 3);
     };
-    constrain();
-    // The bounds only count the unit's pieces in tiles loaded at entry. Once
-    // the camera settles and more tiles have loaded, loosen the limits to any
-    // part that reaches past them. Loosening never moves the camera, and
-    // mapOptions.bounds stays put so the map isn't re-fit.
-    const widen = () => {
-      if (!focusedParentId) return;
-      const seen = queryRenderedGeoIdBounds(map, useMapStore.getState().mapDocument, [
-        focusedParentId,
-      ]);
-      const next = seen && widenBbox(current, padBbox(seen, 0.3));
-      if (!next) return;
-      current = next;
-      constrain();
-    };
-    const widenWhenIdle = () => {
-      map.off('idle', widen);
-      map.once('idle', widen);
-    };
-    widenWhenIdle();
-    map.on('moveend', widenWhenIdle);
+    check();
+    map.on('move', check);
     return () => {
-      map.off('moveend', widenWhenIdle);
-      map.off('idle', widen);
-      map.setMaxBounds(null);
-      map.setMinZoom(null);
+      map.off('move', check);
+      setUnitOffscreen(false);
     };
-  }, [inBlockView, bounds, focusedParentId, getMapRef]);
+  }, [inBlockView, bounds, getMapRef]);
+
+  const recenter = () => {
+    const map = getMapRef();
+    if (!map || !isBbox(bounds)) return;
+    // The entry bounds only count the unit's pieces in tiles loaded at entry;
+    // take in any loaded since that reach past them.
+    const seen =
+      focusedParentId &&
+      queryRenderedGeoIdBounds(map, useMapStore.getState().mapDocument, [focusedParentId]);
+    map.fitBounds((seen && widenBbox(bounds, padBbox(seen, 0.3))) || bounds, {padding: 20});
+  };
 
   if (inBlockView) {
     return (
-      <MapPill
-        testId="block-mode-pill"
-        onEscape={exitBlockView}
-        action={{label: 'Exit block view (Esc)', onClick: exitBlockView}}
-      >
-        {activeTool === ACTIVE_TOOLS.SHATTER ? (
-          <>
-            <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
-          </>
-        ) : activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER ? (
-          <>
-            {activeTool === ACTIVE_TOOLS.BRUSH ? 'Painting' : 'Erasing'} blocks ·{' '}
-            <b>click another {unitName}</b> to move to it
-          </>
-        ) : (
-          'Painting blocks'
-        )}
-      </MapPill>
+      <>
+        <div
+          aria-hidden={!unitOffscreen}
+          className={`absolute bottom-[96px] left-1/2 z-10 -translate-x-1/2 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none ${
+            unitOffscreen
+              ? 'scale-100 opacity-100'
+              : 'pointer-events-none translate-y-2 scale-75 opacity-0'
+          }`}
+        >
+          <Button
+            size="2"
+            variant="surface"
+            className="shadow-lg"
+            onClick={recenter}
+            tabIndex={unitOffscreen ? 0 : -1}
+            data-testid="block-view-recenter"
+          >
+            <Crosshair2Icon /> Re-center on the {unitName}
+          </Button>
+        </div>
+        <MapPill
+          testId="block-mode-pill"
+          onEscape={exitBlockView}
+          action={{label: 'Exit block view (Esc)', onClick: exitBlockView}}
+        >
+          {activeTool === ACTIVE_TOOLS.SHATTER ? (
+            <>
+              <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
+            </>
+          ) : activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER ? (
+            <>
+              {activeTool === ACTIVE_TOOLS.BRUSH ? 'Painting' : 'Erasing'} blocks ·{' '}
+              <b>click another {unitName}</b> to move to it
+            </>
+          ) : (
+            'Painting blocks'
+          )}
+        </MapPill>
+      </>
     );
   }
   if (activeTool === ACTIVE_TOOLS.SHATTER) {
