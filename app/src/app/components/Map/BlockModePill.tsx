@@ -70,45 +70,41 @@ export const BlockModePill = () => {
 
   if (inBlockView) {
     return (
-      <>
-        <div
-          aria-hidden={!unitOffscreen}
-          className={`absolute bottom-[96px] left-1/2 z-10 -translate-x-1/2 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none ${
-            unitOffscreen
-              ? 'scale-100 opacity-100'
-              : 'pointer-events-none translate-y-2 scale-75 opacity-0'
-          }`}
-        >
-          <Button
-            size="2"
-            variant="surface"
-            className="shadow-lg"
-            onClick={recenter}
-            tabIndex={unitOffscreen ? 0 : -1}
-            data-testid="block-view-recenter"
-          >
-            <Crosshair2Icon /> Re-center on the {unitName}
-          </Button>
-        </div>
-        <MapPill
-          testId="block-mode-pill"
-          onEscape={exitBlockView}
-          action={{label: 'Exit block view (Esc)', onClick: exitBlockView}}
-        >
-          {activeTool === ACTIVE_TOOLS.SHATTER ? (
-            <>
-              <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
-            </>
-          ) : activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER ? (
-            <>
-              {activeTool === ACTIVE_TOOLS.BRUSH ? 'Painting' : 'Erasing'} blocks ·{' '}
-              <b>click another {unitName}</b> to move to it
-            </>
-          ) : (
-            'Painting blocks'
-          )}
-        </MapPill>
-      </>
+      <MapPill
+        testId="block-mode-pill"
+        onEscape={exitBlockView}
+        action={{label: 'Exit block view (Esc)', onClick: exitBlockView}}
+        extra={
+          // Stays mounted so it can pop out as well as in (see .map-pill-slot).
+          <div className="map-pill-slot" data-open={unitOffscreen} aria-hidden={!unitOffscreen}>
+            <div>
+              <Button
+                size="2"
+                variant="soft"
+                onClick={recenter}
+                tabIndex={unitOffscreen ? 0 : -1}
+                title={`Re-center on the ${unitName}`}
+                data-testid="block-view-recenter"
+              >
+                <Crosshair2Icon /> Re-center
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {activeTool === ACTIVE_TOOLS.SHATTER ? (
+          <>
+            <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
+          </>
+        ) : activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER ? (
+          <>
+            {activeTool === ACTIVE_TOOLS.BRUSH ? 'Painting' : 'Erasing'} blocks ·{' '}
+            <b>click another {unitName}</b> to move to it
+          </>
+        ) : (
+          'Painting blocks'
+        )}
+      </MapPill>
     );
   }
   if (activeTool === ACTIVE_TOOLS.SHATTER) {
