@@ -9,6 +9,10 @@ The paths mirror the S3 keys, so the app's source URL is `${NEXT_PUBLIC_TILES_WO
 | `/tilesets/tx_districtr_view_v2.pmtiles` | TileJSON (kept by browsers for an hour, never by Cloudflare, and without `vector_layers`) |
 | `/tilesets/tx_districtr_view_v2.pmtiles/{z}/{x}/{y}.mvt` | A tile, gzipped exactly as stored (`Content-Encoding: gzip`), or 204 if empty |
 | `/tilesets/tx_districtr_view_v2.parent.pmtiles` and its tiles | The same for the map's [parent-only archive](#parent-only-archives) |
+| `/basemaps/20240325.pmtiles` and its tiles | The same for the Protomaps basemap |
+| `/basemaps/streets-basemap-style.json` (also `minimal-`, `satellite-`) | A basemap style, with each source `url` that starts with `/` put on the Worker's own host (kept by browsers for an hour, never by Cloudflare) |
+
+With the Worker URL set, the app loads its basemap styles from the Worker too. The R2 copies of the streets and minimal styles name their `protomaps` source as `/basemaps/20240325.pmtiles`, so the dev and prod Workers each serve the basemap from their own hostname. The S3 copies keep the CDN's `pmtiles://` url, for builds without the Worker. To change a style, edit the R2 copy: `bunx wrangler r2 object put districtr-tilesets/basemaps/<file> --remote --file <file> --content-type application/json`. Fonts and sprites stay on the CDN.
 
 Any other path gets a 404. So does a request with a query string, an `Authorization` header, or a method other than GET and HEAD, since Workers Cache would skip it and each one would read R2.
 

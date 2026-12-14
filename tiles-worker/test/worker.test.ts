@@ -48,8 +48,9 @@ describe('requests Workers Cache would skip', () => {
     ['a POST', TILE, {method: 'POST'}],
     ['an Authorization header', TILE, {headers: {Authorization: 'Bearer x'}}],
     ['a padded tile number', '/tilesets/mt.pmtiles/3/01/2.mvt', undefined],
-    ['a key outside tilesets/', '/other/mt.pmtiles', undefined],
+    ['a key outside tilesets/ and basemaps/', '/other/mt.pmtiles', undefined],
     ['a key in a subfolder', '/tilesets/a/mt.pmtiles', undefined],
+    ['a style outside basemaps/', '/tilesets/streets.json', undefined],
   ])('%s gets a 404 before the limiter and R2', async (_name, path, init) => {
     const response = await get(path, init as RequestInit | undefined);
     expect(response.status).toBe(404);
@@ -104,6 +105,34 @@ describe('the miss limiter', () => {
   });
 });
 
+describe('basemap styles', () => {
+  test('a style points its relative sources at this host, for an hour in browsers', async () => {
+    const stored = {
+      version: 8,
+      sources: {
+        protomaps: {type: 'vector', url: '/basemaps/20240325.pmtiles'},
+        satellite: {type: 'raster', url: 'https://api.maptiler.com/tiles.json'},
+      },
+    };
+    bucketGet = async () => ({json: async () => structuredClone(stored)});
+    const response = await get('/basemaps/streets-basemap-style.json');
+    expect(response.status).toBe(200);
+    const style = await response.json();
+    expect(style.sources.protomaps.url).toBe('https://tiles.test/basemaps/20240325.pmtiles');
+    expect(style.sources.satellite.url).toBe('https://api.maptiler.com/tiles.json');
+    expect(response.headers.get('content-type')).toBe('application/json');
+    expect(response.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(limiterKeys.length).toBe(1);
+  });
+
+  test('a missing style gets an uncached 404', async () => {
+    const response = await get('/basemaps/streets-basemap-style.json');
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+});
+
 describe('a request asking whether a copy is still current', () => {
   const asking = (value: string) => ({headers: {'If-None-Match': value}});
 
@@ -150,6 +179,13 @@ describe('tiles', () => {
     const response = await get(TILE);
     expect(response.status).toBe(404);
     expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(bucketReads).toBeGreaterThan(0);
+  });
+
+  test('a basemap tile reads R2 like a district tile', async () => {
+    const response = await get('/basemaps/20240325.pmtiles/3/1/2.mvt');
+    expect(response.status).toBe(404);
+    expect(limiterKeys.length).toBe(1);
     expect(bucketReads).toBeGreaterThan(0);
   });
 

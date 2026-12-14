@@ -1,10 +1,13 @@
 import {LngLatLike} from 'maplibre-gl';
 import type {MapOptions} from 'maplibre-gl';
 import {BASEMAP_IDS, type BasemapId} from '@constants/map/layerStyle';
-import {GEODATA_URL} from '@utils/api/constants';
+import {GEODATA_URL, TILES_WORKER_URL} from '@utils/api/constants';
 
 export const MAP_CENTER: LngLatLike = [-98.5556199, 39.8097343]; // kansas
-const MAPSTYLE_ROOT_URL = process.env.NODE_ENV === 'development' ? '' : `${GEODATA_URL}/basemaps`;
+// With the tile Worker on, styles come from R2 and point at the Worker's basemap; without
+// it, the CDN copies point at the CDN's (tiles-worker/README.md).
+const MAPSTYLE_ROOT_URL =
+  process.env.NODE_ENV === 'development' ? '' : `${TILES_WORKER_URL || GEODATA_URL}/basemaps`;
 const MAPSTYLE_SUFFIX = process.env.NODE_ENV === 'development' ? '' : '';
 export const MINIMAL_BASEMAP_STYLE_URL = `${MAPSTYLE_ROOT_URL}/minimal-basemap-style.json${MAPSTYLE_SUFFIX}`;
 export const STREETS_BASEMAP_STYLE_URL = `${MAPSTYLE_ROOT_URL}/streets-basemap-style.json${MAPSTYLE_SUFFIX}`;
