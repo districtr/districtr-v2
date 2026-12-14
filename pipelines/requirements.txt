@@ -71,7 +71,7 @@ pyyaml==6.0.2
 requests==2.32.3
 s3transfer==0.10.2
     # via boto3
-shapely==2.0.4
+shapely==2.1.2
     # via geopandas
 six==1.16.0
     # via python-dateutil

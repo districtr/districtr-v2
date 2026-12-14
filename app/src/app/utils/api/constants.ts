@@ -5,6 +5,11 @@ export const API_URL =
 
 export const TILESET_URL = process.env.NEXT_PUBLIC_S3_BUCKET_URL;
 export const CDN_URL = TILESET_URL;
+/** Where the static ensemble packages are read from, one folder per map module.
+ * Set to serve a package from somewhere other than the CDN, e.g. a local folder. */
+export const ENSEMBLE_URL = (
+  process.env.NEXT_PUBLIC_ENSEMBLE_URL || `${CDN_URL}/ensembles`
+).replace(/\/+$/, '');
 
 /** Matches the backend's `settings.ENVIRONMENT`, set alongside NEXT_PUBLIC_API_URL
  * per deployment. Used to scope direct CDN reads (e.g. thumbnails) so different

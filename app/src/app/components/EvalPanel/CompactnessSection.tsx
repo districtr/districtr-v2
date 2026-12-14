@@ -4,11 +4,17 @@ import {useMemo} from 'react';
 import {Flex, Table, Text, Heading} from '@radix-ui/themes';
 import {TriangleRightIcon} from '@radix-ui/react-icons';
 import {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
+import {NUMBER_FORMATS} from '@/app/constants/demography/format';
+import {useMapStore} from '@store/mapStore';
+import type {EnsembleReference} from '@/app/hooks/useEnsembleReference';
 import {CompactnessExemplars} from './CompactnessExemplars';
 import {CompactnessScoreTable} from './CompactnessScoreTable';
+import {EnsembleChart} from './EnsembleChart';
+import {EnsembleTip} from './EnsembleTip';
 
 interface CompactnessSectionProps {
   evaluation: DocumentEvaluation;
+  ensemble: EnsembleReference;
 }
 
 interface ScoreStats {
@@ -28,8 +34,16 @@ const scoreStats = (scores: Record<string, number> | null | undefined): ScoreSta
   };
 };
 
-/** One score's row of the plan-wide table: its mean, minimum and maximum over the districts. */
-const ScoreStatsRow: React.FC<{name: string; stats: ScoreStats | null}> = ({name, stats}) => (
+/**
+ * One score's row of the plan-wide table: its mean, minimum and maximum over the
+ * districts, each placed against the ensemble.
+ */
+const ScoreStatsRow: React.FC<{
+  name: string;
+  metric: 'polsby_popper' | 'reock';
+  stats: ScoreStats | null;
+  ensemble: EnsembleReference;
+}> = ({name, metric, stats, ensemble}) => (
   <Table.Row>
     <Table.Cell justify="center">
       <Text size="2">{name}</Text>
@@ -37,15 +51,28 @@ const ScoreStatsRow: React.FC<{name: string; stats: ScoreStats | null}> = ({name
     {(['mean', 'min', 'max'] as const).map(stat => (
       <Table.Cell key={stat} justify="center">
         <Text size="2">
-          {stat} <strong>{stats ? stats[stat].toFixed(3) : '—'}</strong>
+          {stat}{' '}
+          <EnsembleTip
+            ensemble={ensemble}
+            metric={{kind: 'compactness', metric, aggregate: stat}}
+            value={stats?.[stat]}
+            format={NUMBER_FORMATS.DECIMAL_3}
+          >
+            <strong>{stats ? stats[stat].toFixed(3) : '—'}</strong>
+          </EnsembleTip>
         </Text>
       </Table.Cell>
     ))}
   </Table.Row>
 );
 
-export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluation}) => {
+export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluation, ensemble}) => {
   const {cut_edges, polsby_popper, reock} = evaluation;
+  const parentUnitType = useMapStore(state => state.mapDocument?.parent_geo_unit_type);
+  // The package states the unit its cut edges were counted between; a plan's
+  // count compares only against a count in the same unit.
+  const ensembleCutEdgesUnit = ensemble.summary?.cut_edges?.unit_type ?? parentUnitType;
+  const cutEdgesComparable = !!cut_edges && cut_edges.unit_type === ensembleCutEdgesUnit;
   const ppStats = useMemo(() => scoreStats(polsby_popper), [polsby_popper]);
   const reockStats = useMemo(() => scoreStats(reock), [reock]);
 
@@ -72,15 +99,27 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
                     <Text size="2">Cut edges</Text>
                   </Table.Cell>
                   <Table.Cell justify="center">
-                    <Text size="2" weight="bold">
-                      {cut_edges ? cut_edges.cut_count.toLocaleString() : '—'}
-                    </Text>
+                    <EnsembleTip
+                      ensemble={ensemble}
+                      metric={{kind: 'plan', metric: 'cut_edges'}}
+                      value={cutEdgesComparable ? cut_edges?.cut_count : null}
+                      format={NUMBER_FORMATS.STRING}
+                    >
+                      <Text size="2" weight="bold">
+                        {cut_edges ? cut_edges.cut_count.toLocaleString() : '—'}
+                      </Text>
+                    </EnsembleTip>
                   </Table.Cell>
                   <Table.Cell />
                   <Table.Cell />
                 </Table.Row>
-                <ScoreStatsRow name="Polsby-Popper" stats={ppStats} />
-                <ScoreStatsRow name="Reock" stats={reockStats} />
+                <ScoreStatsRow
+                  name="Polsby-Popper"
+                  metric="polsby_popper"
+                  stats={ppStats}
+                  ensemble={ensemble}
+                />
+                <ScoreStatsRow name="Reock" metric="reock" stats={reockStats} ensemble={ensemble} />
               </Table.Body>
             </Table.Root>
           </div>
@@ -100,6 +139,7 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
           ) : (
             <Text size="2">Not available for this plan.</Text>
           )}
+          <EnsembleChart ensemble={ensemble} evaluation={evaluation} metric="cut_edges" />
 
           {/* Polsby-Popper and Reock */}
           <Heading size="3" align="center" mb="2" mt="4">
@@ -118,6 +158,7 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
             projection.
           </Text>
           <CompactnessExemplars />
+          <EnsembleChart ensemble={ensemble} evaluation={evaluation} metric="polsby_popper_mean" />
 
           {/* Per-district detail */}
           {polsby_popper && (
