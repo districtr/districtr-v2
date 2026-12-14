@@ -383,7 +383,7 @@ const ZoneNumbersLayer = () => {
         filter={['any', ['get', 'short'], lockedFilter]}
         paint={{
           'circle-color': '#fff',
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 10, 10, 15, 15, 18],
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 10, 10, 15, 15, 16],
           'circle-opacity': labelOpacity(0.9),
           'circle-stroke-opacity': labelOpacity(1),
           'circle-stroke-color': ZONE_LABEL_STYLE(colorScheme) || '#000',
