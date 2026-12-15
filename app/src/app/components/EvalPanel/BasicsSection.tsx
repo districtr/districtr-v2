@@ -11,7 +11,7 @@ import {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
 import {useDistrictHover} from '@/app/hooks/useDistrictHover';
 import {useZoomToDistrict} from '@/app/hooks/useZoomToDistrict';
 import {hoverHandlers} from './HoverTrigger';
-import {drawnDistrictCount, isPlanComplete} from './planCompleteness';
+import {drawnDistrictCount, isEveryoneAssigned, isPlanComplete} from './planCompleteness';
 import {
   chambersWithSeatCount,
   formatSignedPeople,
@@ -116,7 +116,7 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
                   </>
                 ))}
               {unassigned_population &&
-                (unassigned_population.unassigned_population === 0 ? (
+                (isEveryoneAssigned(evaluation) ? (
                   <>
                     All <strong>{unassigned_population.total_population.toLocaleString()}</strong>{' '}
                     people are assigned to a district.{' '}

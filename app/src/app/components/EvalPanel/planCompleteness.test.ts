@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import type {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
-import {isPlanComplete} from './planCompleteness';
+import {isEveryoneAssigned, isPlanComplete} from './planCompleteness';
 
 type AssignedUnits = NonNullable<DocumentEvaluation['assigned_units']>;
 
@@ -56,9 +56,19 @@ test('unassigned unpopulated units leave the plan complete', () => {
   expect(isPlanComplete(evaluation, 3)).toBe(true);
 });
 
-test('unassigned people leave the plan unfinished', () => {
-  const evaluation = {assigned_units: units({}), unassigned_population: unassigned(12)};
+test('unassigned people in an unassigned unit leave the plan unfinished', () => {
+  const evaluation = {
+    assigned_units: units({assigned_count: 9}),
+    unassigned_population: unassigned(12),
+  };
   expect(isPlanComplete(evaluation, null)).toBe(false);
+  expect(isEveryoneAssigned(evaluation)).toBe(false);
+});
+
+test('every unit assigned is complete whatever the unassigned population figure says', () => {
+  const evaluation = {assigned_units: units({}), unassigned_population: unassigned(12)};
+  expect(isPlanComplete(evaluation, null)).toBe(true);
+  expect(isEveryoneAssigned(evaluation)).toBe(true);
 });
 
 test('a district without units leaves a plan with everyone assigned unfinished', () => {
