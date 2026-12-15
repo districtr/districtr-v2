@@ -281,4 +281,12 @@ export const useMapControlsStore = create<MapControlsStore>()(
   }))
 );
 
+/** Whether the map on screen carries per-unit data. The district View map
+ * draws the server's whole-district shapes, so the options that need units
+ * (population numbers, the two highlights, sized circles) are left out there.
+ * Community maps keep their units when read-only. Map options reset on every
+ * switch between Draw and View, so an option left out is also off. */
+export const mapHasUnitData = (state: MapControlsStore): boolean =>
+  state.isEditing || state.mapMode === MAP_MODES.COI;
+
 _exposeControlsStore('mapControlsStore', useMapControlsStore);
