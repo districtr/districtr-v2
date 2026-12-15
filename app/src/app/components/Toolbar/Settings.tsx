@@ -2,7 +2,7 @@ import React from 'react';
 import {Heading, CheckboxGroup, Flex, Text, Select, RadioCards} from '@radix-ui/themes';
 import {type BasemapId, BASEMAP_IDS} from '@/app/constants/map/layerStyle';
 import {useMapStore} from '@store/mapStore';
-import {useMapControlsStore} from '@store/mapControlsStore';
+import {mapHasUnitData, useMapControlsStore} from '@store/mapControlsStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
 import {useDemographyStore} from '@store/demography/demographyStore';
 import {FALLBACK_NUM_DISTRICTS} from '@/app/constants/map/layerStyle';
@@ -30,9 +30,9 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const setMapOptions = useMapControlsStore(state => state.setMapOptions);
   const superDraw = useToolbarStore(state => state.superDraw);
-  // View and Evaluate draw whole districts with no per-unit assignments, so
-  // there are no unassigned units to highlight.
-  const isEditing = useMapControlsStore(state => state.isEditing);
+  // Population numbers and both highlights need per-unit data, so the district
+  // View map leaves them out.
+  const unitData = useMapControlsStore(mapHasUnitData);
   const variable = useDemographyStore(state => state.variable);
   const availableMapVariables = useDemographyStore(state => state.availableColumnSets.map);
 
@@ -71,7 +71,7 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
           name="districts"
           value={[
             mapOptions.showPaintedDistricts === true ? 'showPaintedDistricts' : '',
-            isEditing && mapOptions.higlightUnassigned === true ? 'higlightUnassigned' : '',
+            mapOptions.higlightUnassigned === true ? 'higlightUnassigned' : '',
             mapOptions.showPopulationNumbers === true ? 'showPopulationNumbers' : '',
             mapOptions.lockPaintedAreas.length ===
             (mapDocument?.num_districts ?? FALLBACK_NUM_DISTRICTS)
@@ -120,7 +120,7 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
           >
             Painted districts
           </CheckboxGroup.Item>
-          {superDraw && (
+          {superDraw && unitData && (
             <CheckboxGroup.Item
               value="showPopulationNumbers"
               onClick={() =>
@@ -132,18 +132,19 @@ export const ToolSettings: React.FC<{inWorkflowTab?: boolean}> = ({inWorkflowTab
               Population numbers
             </CheckboxGroup.Item>
           )}
-          <CheckboxGroup.Item
-            value="higlightUnassigned"
-            disabled={!isEditing}
-            onClick={() =>
-              setMapOptions({
-                higlightUnassigned: !mapOptions.higlightUnassigned,
-              })
-            }
-          >
-            Highlight unassigned areas
-          </CheckboxGroup.Item>
-          {superDraw && (
+          {unitData && (
+            <CheckboxGroup.Item
+              value="higlightUnassigned"
+              onClick={() =>
+                setMapOptions({
+                  higlightUnassigned: !mapOptions.higlightUnassigned,
+                })
+              }
+            >
+              Highlight unassigned areas
+            </CheckboxGroup.Item>
+          )}
+          {superDraw && unitData && (
             <CheckboxGroup.Item
               value="highlightBrokenDistricts"
               disabled={!parentsAreBroken}

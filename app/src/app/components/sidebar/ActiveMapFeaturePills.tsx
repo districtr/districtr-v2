@@ -22,8 +22,6 @@ export const ActiveMapFeaturePills = () => {
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const setMapOptions = useMapControlsStore(state => state.setMapOptions);
   const parentsAreBroken = useAssignmentsStore(state => state.shatterIds.parents.size > 0);
-  // Unassigned highlighting exists only on the Draw map (see Settings).
-  const isEditing = useMapControlsStore(state => state.isEditing);
   const enabledOverlayIds = useOverlayStore(state => state.enabledOverlayIds);
   const toggleOverlay = useOverlayStore(state => state.toggleOverlay);
   const variable = useDemographyStore(state => state.variable);
@@ -80,7 +78,7 @@ export const ActiveMapFeaturePills = () => {
     {
       kind: 'Highlight',
       name: 'Unassigned areas',
-      on: isEditing && !!mapOptions.higlightUnassigned,
+      on: !!mapOptions.higlightUnassigned,
       off: () => setMapOptions({higlightUnassigned: false}),
     },
     {

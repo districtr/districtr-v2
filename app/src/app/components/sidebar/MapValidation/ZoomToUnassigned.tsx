@@ -1,5 +1,5 @@
 import {useSummaryStats} from '@/app/hooks/useSummaryStats';
-import {useMapControlsStore} from '@/app/store/mapControlsStore';
+import {mapHasUnitData, useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useUnassignFeaturesStore} from '@/app/store/unassignedFeatures';
 import {useUnassignedFeatures} from '@/app/hooks/useUnassignedFeatures';
 import {formatNumber} from '@/app/utils/numbers';
@@ -12,6 +12,7 @@ export const ZoomToUnassigned = () => {
   const {selectedIndex, setSelectedIndex} = useUnassignFeaturesStore(state => state);
   const higlightUnassigned = useMapControlsStore(state => state.mapOptions.higlightUnassigned);
   const setMapOptions = useMapControlsStore(state => state.setMapOptions);
+  const unitData = useMapControlsStore(mapHasUnitData);
   const {summaryStats} = useSummaryStats();
   const unassigned = summaryStats?.unassigned;
 
@@ -29,16 +30,19 @@ export const ZoomToUnassigned = () => {
           numFeatures={unassignedFeatureBboxes.length}
         />
       )}
-      {/* Same map option as Visual settings' "Highlight unassigned areas". */}
-      <Text as="label" size="2" mt="2" className="cursor-pointer">
-        <Flex gap="2" align="center">
-          <Checkbox
-            checked={higlightUnassigned === true}
-            onCheckedChange={() => setMapOptions({higlightUnassigned: !higlightUnassigned})}
-          />
-          Show unassigned areas on the map
-        </Flex>
-      </Text>
+      {/* Same map option as Visual settings' "Highlight unassigned areas",
+          and left out of View like it. */}
+      {unitData && (
+        <Text as="label" size="2" mt="2" className="cursor-pointer">
+          <Flex gap="2" align="center">
+            <Checkbox
+              checked={higlightUnassigned === true}
+              onCheckedChange={() => setMapOptions({higlightUnassigned: !higlightUnassigned})}
+            />
+            Show unassigned areas on the map
+          </Flex>
+        </Text>
+      )}
       {unassignedFeatureBboxes.length > 0 && (
         <Text size="1" color="gray" mt="2">
           Zoom to unassigned area
