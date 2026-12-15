@@ -195,8 +195,7 @@ export const DistrictsZonePicker: React.FC = () => {
           onValueChange={handleRadioChange}
           defaultValue={0}
           value={selectedZone - 1}
-          // Number keys stay live while the picker is greyed out (Move, Erase):
-          // a number key picks the district and switches to the brush.
+          // A number key picks the district and switches to the brush.
         />
       </Flex>
       <AlertDialog.Root
