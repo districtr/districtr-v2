@@ -13,6 +13,7 @@ import {
 } from '@/app/constants/map/layerIds';
 import {useDemographyStore} from '@/app/store/demography/demographyStore';
 import {useMapStore} from '@/app/store/mapStore';
+import {useOverlayStore} from '@/app/store/overlayStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useAssignmentsStore} from '@/app/store/assignmentsStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
@@ -21,7 +22,7 @@ import {demographyService} from '@/app/utils/demography/demographyService';
 import GeometryWorker from '@/app/utils/GeometryWorker';
 import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useEffect} from 'react';
-import {Source, Layer} from 'react-map-gl/maplibre';
+import {Source, Layer, useMap} from 'react-map-gl/maplibre';
 import {useColorScheme} from '@/app/hooks/useColorScheme';
 import {throttle} from 'lodash';
 import {fitsBadge, zoneLabel, type ZoneAliases} from '@/app/utils/zoneLabels';
@@ -42,13 +43,15 @@ const PLACE_LABEL_SOURCE_LAYERS = new Set([
 /**
  * Population numbers yield to every 'never' label placed before them (that is how
  * they yield to district badges), and basemap place names are placed first. While
- * the numbers are on, tuning is fine-grained, so hide place names instead.
+ * the numbers are on, tuning is fine-grained, so hide place names instead. Map
+ * layers (overlays) bring their own outlines and names, so hide them then too.
  * Re-applied on 'style.load', since a basemap switch brings them back.
  */
 const useHidePlaceLabels = (hide: boolean) => {
-  const getMapRef = useMapStore(state => state.getMapRef);
+  // This map's own instance: the side-by-side demographic map has its own style.
+  const {current} = useMap();
   useEffect(() => {
-    const map = getMapRef();
+    const map = current?.getMap();
     if (!map || !hide) return;
     let hidden: string[] = [];
     const apply = () => {
@@ -69,15 +72,19 @@ const useHidePlaceLabels = (hide: boolean) => {
       map.off('style.load', apply);
       hidden.forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', 'visible'));
     };
-  }, [hide, getMapRef]);
+  }, [hide, current]);
 };
 
 export const MetaLayers: React.FC<{isDemographicMap?: boolean}> = ({isDemographicMap}) => {
   const showPopulationNumbers = useMapControlsStore(
     state => state.mapOptions.showPopulationNumbers
   );
+  const enabledOverlayIds = useOverlayStore(state => state.enabledOverlayIds);
+  const overlayShown = useMapStore(
+    state => !!state.mapDocument?.overlays?.some(o => enabledOverlayIds.has(o.name))
+  );
   // Same condition under which PopulationTextLayer renders any numbers.
-  useHidePlaceLabels(!!showPopulationNumbers);
+  useHidePlaceLabels(!!showPopulationNumbers || overlayShown);
   return (
     <>
       {!isDemographicMap && <ZoneNumbersLayer />}

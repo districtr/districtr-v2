@@ -1,5 +1,5 @@
 'use client';
-import {useMemo} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {Layer, Source} from 'react-map-gl/maplibre';
 import {useOverlayStore} from '@/app/store/overlayStore';
 import {Overlay} from '@/app/utils/api/apiHandlers/types';
@@ -14,6 +14,51 @@ import {
   SELECTED_LINE_STYLE,
 } from '@/app/constants/map/overlayLayerStyles';
 import {useMapStore} from '@/app/store/mapStore';
+import GeometryWorker from '@/app/utils/GeometryWorker';
+
+type LabelPoints = GeoJSON.FeatureCollection<GeoJSON.Point>;
+// ponytail: never evicted; one entry per labeled overlay opened this session.
+const labelPointsCache = new Map<string, Promise<LabelPoints>>();
+
+/**
+ * One label point per feature for a GeoJSON text overlay. Labeling the
+ * polygons directly repeats each name in every tile a polygon crosses.
+ * Returns 'loading' until the points are ready, or null to fall back to
+ * labeling the polygons (pmtiles, no worker, or the fetch failed).
+ */
+const useOverlayLabelPoints = (overlay: Overlay): LabelPoints | 'loading' | null => {
+  const labelProperty = overlay.id_property || 'name';
+  const key =
+    overlay.layer_type === 'text' &&
+    overlay.data_type === 'geojson' &&
+    overlay.source &&
+    GeometryWorker
+      ? `${overlay.source}|${labelProperty}`
+      : null;
+  const [result, setResult] = useState<{key: string; points: LabelPoints | null}>();
+  useEffect(() => {
+    if (!key) return;
+    let promise = labelPointsCache.get(key);
+    if (!promise) {
+      promise = GeometryWorker!.getOverlayLabelPoints(overlay.source!, labelProperty);
+      promise.catch(() => labelPointsCache.delete(key));
+      labelPointsCache.set(key, promise);
+    }
+    let live = true;
+    promise.then(
+      points => live && setResult({key, points}),
+      error => {
+        console.warn('Overlay label points failed; labeling polygons instead', error);
+        if (live) setResult({key, points: null});
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  if (!key) return null;
+  return result?.key === key ? result.points : 'loading';
+};
 
 interface OverlayLayerProps {
   overlay: Overlay;
@@ -33,6 +78,7 @@ const OverlayLayer = ({
   const clickLayerId = `${OVERLAY_LAYER_ID_PREFIXES.click}${overlay.overlay_id}`;
   const selectedLayerId = `${OVERLAY_LAYER_ID_PREFIXES.selected}${overlay.overlay_id}`;
   const paintConstraint = useOverlayStore(state => state.paintConstraint);
+  const labelPoints = useOverlayLabelPoints(overlay);
 
   const idProperty = overlay.id_property || 'id';
 
@@ -170,8 +216,8 @@ const OverlayLayer = ({
   return (
     <>
       <Source id={sourceId} {...sourceProps}>
-        {/* Main overlay layer */}
-        <Layer {...layerProps} />
+        {/* Main overlay layer (labels move to the label-point source when it has one) */}
+        {!labelPoints && <Layer {...layerProps} />}
         {/* Hover highlight layer */}
         <Layer {...hoverLayerProps} />
         {/* Selected constraint outline layer */}
@@ -179,6 +225,11 @@ const OverlayLayer = ({
         {/* Invisible click layer for line overlays */}
         {clickLayerProps && <Layer {...clickLayerProps} />}
       </Source>
+      {labelPoints && labelPoints !== 'loading' && (
+        <Source id={`${sourceId}-labels`} type="geojson" data={labelPoints}>
+          <Layer {...layerProps} />
+        </Source>
+      )}
     </>
   );
 };
