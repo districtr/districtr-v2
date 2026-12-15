@@ -6,7 +6,7 @@
  */
 
 /**
- * How the target seat share follows from the vote share. The bill names the
+ * How the target seat share follows from the vote share. The bill names the simplified
  * efficiency gap and excludes strict proportionality; the panel offers both.
  */
 export type FtvMeasure = 'efficiency_gap' | 'disproportionality';
