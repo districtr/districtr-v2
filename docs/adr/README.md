@@ -56,7 +56,7 @@ What follows, including what a later change would have to undo.
 | [0022](0022-share-model-public-ids.md) | Share model: the document UUID is the edit capability; public ids for everything else | 2025-08-06 | Accepted |
 | [0023](0023-comment-moderation.md) | Comment moderation: OpenAI moderation API with local-lexicon fallback | 2025-09-02 | Superseded by 0059 and 0060 |
 | [0024](0024-district-unions-cache.md) | district_unions: precomputed per-district cache table | 2025-09-05 | Accepted. Amended by 0047 and 0069 |
-| [0025](0025-save-sync-model.md) | Save/sync model: IndexedDB drafts, automated server sync, derived dirtiness | 2025-12-19 | Accepted |
+| [0025](0025-save-sync-model.md) | Save/sync model: IndexedDB drafts, automated server sync, derived dirtiness | 2025-12-19 | Accepted. Amended by 0068 and 0075 |
 | [0026](0026-bun-runtime.md) | Bun as frontend runtime | 2025-12-19 | Accepted |
 | [0027](0027-per-plan-num-districts.md) | num_districts: a per-plan override of the module value | 2026-02-03 | Accepted |
 | [0028](0028-map-layer-separation.md) | Map drawing split into per-scope layer components | 2026-02-18 | Accepted |
@@ -104,3 +104,4 @@ What follows, including what a later change would have to undo.
 | [0071](0071-compactness-exemplars-sampled.md) | Compactness exemplars are a seeded sample of the 118th Congress districts | 2026-11-12 | Accepted |
 | [0072](0072-maintenance-mode-gates-the-api.md) | Maintenance mode gates the API with a polled per-worker flag | 2026-11-18 | Accepted. Amends 0042. Amended by 0073 |
 | [0073](0073-cms-feature-flags.md) | CMS feature flags ride the site-settings snapshot and fail open | 2026-11-18 | Accepted. Amends 0072 |
+| [0075](0075-live-contiguity-fast-unlocked-autosave.md) | While contiguity is shown, autosave runs a few seconds after each edit, without the map lock | 2026-11-21 | Accepted. Amends 0025 |

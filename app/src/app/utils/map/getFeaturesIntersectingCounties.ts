@@ -11,15 +11,6 @@ import {fastUniqBy} from '@utils/arrays';
 import {demographyService} from '../demography/demographyService';
 
 /**
- * Module-scoped memo of the last computed result, keyed by the sorted set of
- * county FIPS codes under the brush. Consecutive mousemove events over the
- * same set of counties (the common case while dragging) skip the
- * demography lookup + filterFeatures pass entirely.
- */
-let lastCountyKey: string | null = null;
-let lastResult: MapGeoJSONFeature[] | undefined;
-
-/**
  * getFeaturesIntersectingCounties
  * Get the features intersecting the counties under the brush footprint,
  * so a brush that straddles a county line paints both counties' blocks
@@ -43,11 +34,7 @@ export const getFeaturesIntersectingCounties = (
     layers: ['counties_fill'],
   });
 
-  if (!countyFeatures?.length) {
-    lastCountyKey = null;
-    lastResult = undefined;
-    return;
-  }
+  if (!countyFeatures?.length) return;
 
   const distinctCounties = fastUniqBy(
     countyFeatures.map(feature => ({
@@ -56,25 +43,11 @@ export const getFeaturesIntersectingCounties = (
     'fips'
   );
 
-  // filterLocked is part of the key: the inspector writes unfiltered entries,
-  // and a brush click at the same spot must not replay one onto locked units.
-  // So is the demography table: a shatter or heal reloads it with other units.
-  const countyKey =
-    distinctCounties
-      .map(({fips}) => fips)
-      .sort()
-      .join(',') + `|${filterLocked}|${demographyService.hash}`;
-
-  if (countyKey === lastCountyKey) {
-    return lastResult;
-  }
-  lastCountyKey = countyKey;
-
-  const blockFeatures = distinctCounties.flatMap(({fips}) => demographyService.getFiltered(fips));
-
-  lastResult = filterFeatures({
-    _features: blockFeatures,
+  // getFiltered caches each county's units. The filter runs on every call: it
+  // reads the locks, selected district and assignments, which change between
+  // clicks in the same county (#872).
+  return filterFeatures({
+    _features: distinctCounties.flatMap(({fips}) => demographyService.getFiltered(fips)),
     filterLocked,
   });
-  return lastResult;
 };

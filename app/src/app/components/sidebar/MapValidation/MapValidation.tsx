@@ -24,6 +24,7 @@ import {MAP_MODES} from '@constants/map/mode';
 import {MAP_TYPES} from '@constants/document/types';
 import {ACCESS_STATES} from '@constants/document/state';
 import {Expander} from '../AnimatedCollapse';
+import {useContiguityOnScreen} from '@/app/hooks/useLiveContiguity';
 
 type CheckStatus = 'pass' | 'fail' | 'unknown';
 
@@ -62,6 +63,9 @@ export const MapValidation = () => {
   });
   const togglePanel = (panel: ValidationTab) =>
     setOpenPanels(prev => ({...prev, [panel]: !prev[panel]}));
+  // An open contiguity check makes contiguity live: saves come sooner and
+  // bring it back (useLiveContiguity).
+  useContiguityOnScreen('check', openPanels.Contiguity);
   const panelGuides = {
     Contiguity: useGuideTarget('validation:Contiguity', openPanels.Contiguity),
     Completeness: useGuideTarget('validation:Completeness', openPanels.Completeness),

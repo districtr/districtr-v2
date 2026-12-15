@@ -17,6 +17,7 @@ import {
 } from '@constants/map/layerRenderConfig';
 import {ZoneHighlightLayer} from './ZoneLayers/ZoneHighlightLayer';
 import {CoiAssignmentLayers} from './CoiAssignmentLayers';
+import {BlockViewMask} from './BlockLayers';
 
 export const CoiBlockLayers: React.FC<{
   scope: BlockScope;
@@ -115,6 +116,7 @@ export const CoiBlockLayers: React.FC<{
         beforeId={DEFAULT_BLOCK_LAYER_ORDER.outlineBeforeId}
         style={{lineWidth}}
       />
+      {scope === 'PARENT' && <BlockViewMask sourceLayerId={sourceLayerId} />}
     </>
   );
 };
