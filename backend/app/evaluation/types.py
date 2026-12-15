@@ -76,6 +76,9 @@ class AssignedUnitsResult(TypedDict):
 class PopulationDeviationResults(TypedDict):
     most_populous_district: int
     least_populous_district: int
+    # People above (+) or below (-) the ideal population.
+    most_populous_deviation: int
+    least_populous_deviation: int
     top_to_bottom_deviation: float
     maximal_absolute_deviation: int
 

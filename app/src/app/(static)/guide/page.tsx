@@ -169,7 +169,7 @@ export default function GuidePage() {
               Stats
             </Heading>
             <Text size="3">
-              Under the “Stats” tab, you can check whether your map is complete (i.e., no units are
+              Under the “Stats” tab, you can check whether your map is complete (i.e., no people are
               left unassigned).
             </Text>
             <LoopVideoPlayer

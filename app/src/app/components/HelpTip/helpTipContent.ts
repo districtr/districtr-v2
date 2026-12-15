@@ -214,13 +214,13 @@ export const helpTipContent = {
     videoFiles: ['view_mode.webm', 'evaluation_mode.webm'],
     guideAnchor: 'map-modes',
   },
+  freedomToVoteTest: {
+    title: 'Freedom-to-Vote test',
+    text: 'From the Freedom to Vote Act, first introduced in 2021 (S.2747, 117th Congress) and proposed again in S.2344 and H.R.11 (118th Congress, 2023). In each of the two most recent Presidential elections and the two most recent Senate elections, the test measures a party\'s advantage as its seat share minus a target seat share set by its statewide vote share. A plan passes when the advantage stays within max(7%, 1/number of seats) in at least three of the four elections. The bill names the simplified efficiency gap as a measure, (seat share − 50%) − 2 × (vote share − 50%), and excludes strict proportionality, seat share − vote share. This panel offers both targets, Proportionality and Efficiency gap, and a choice of thresholds. See Duchin & Schoenbach, "Redistricting for Proportionality" (2022).',
+  },
   // No video for either of these — they're live status indicators, not features to
   // demo, so `text` is always supplied via HelpTip's override prop instead of this
   // fallback (kept only so the entry satisfies HelpTipEntry's required `text`).
-  freedomToVoteTest: {
-    title: 'Freedom-to-Vote test',
-    text: 'Proposed in the Freedom to Vote Act (S.2747, 117th Congress, 2021). See Duchin & Schoenbach, "Redistricting for Proportionality" (2022). It tests whether a plan\'s seat share is reliably proportional to its vote share (specifically, whether absolute disproportionality stays within max(7%, 1/number of seats)) among the two most recent Presidential elections and two most recent Senate elections.',
-  },
   saveStatus: {
     title: 'Autosave',
     text: 'Autosave is on: changes save automatically after 30 seconds of inactivity.',
