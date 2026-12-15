@@ -22,32 +22,34 @@ const loadFonts = () => [
 const clamp = (text: string, max: number) =>
   text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 
-const PasswordWarningBanner = ({publicUrl}: {publicUrl: string | null}) => (
+// Secondary to the map: a slim strip under the card, not a header
+const PasswordWarningFooter = ({publicUrl}: {publicUrl: string | null}) => (
   <div
     style={{
       display: 'flex',
-      flexDirection: 'column',
+      flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: '#b91c1c',
-      color: 'white',
-      padding: '24px 56px',
-      textAlign: 'center',
+      justifyContent: 'space-between',
+      gap: '24px',
+      flexShrink: 0,
+      backgroundColor: '#fef2f2',
+      borderTop: '2px solid #fecaca',
+      color: '#b91c1c',
+      padding: '16px 56px',
+      fontSize: '24px',
     }}
   >
-    <div style={{display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '16px'}}>
-      <svg width="38" height="38" viewBox="0 0 24 24" fill="none">
-        <rect x="4" y="10" width="16" height="11" rx="2" fill="white" />
-        <path d="M8 10V7a4 4 0 118 0v3" stroke="white" strokeWidth="2.5" fill="none" />
+    <div style={{display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '12px'}}>
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+        <rect x="4" y="10" width="16" height="11" rx="2" fill="#b91c1c" />
+        <path d="M8 10V7a4 4 0 118 0v3" stroke="#b91c1c" strokeWidth="2.5" fill="none" />
       </svg>
-      <p style={{fontSize: '40px', fontWeight: 700, margin: 0}}>This link grants edit access</p>
+      <span style={{fontWeight: 700}}>Edit link: anyone who has it can edit this map</span>
     </div>
-    <p style={{fontSize: '26px', margin: '10px 0 0', opacity: 0.95}}>
-      Share this link with care: anyone who has it can edit the map.
-    </p>
     {!!publicUrl && (
-      <p style={{fontSize: '26px', margin: '6px 0 0', opacity: 0.95}}>
-        To share publicly, use <span style={{fontWeight: 700, marginLeft: '8px'}}>{publicUrl}</span>
-      </p>
+      <span style={{display: 'flex', color: '#7f1d1d'}}>
+        Public link:<span style={{fontWeight: 700, marginLeft: '8px'}}>{publicUrl}</span>
+      </span>
     )}
   </div>
 );
@@ -78,7 +80,6 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
             fontFamily: "'Nunito', sans-serif",
           }}
         >
-          {isPasswordLink && <PasswordWarningBanner publicUrl={null} />}
           <div
             style={{
               display: 'flex',
@@ -91,6 +92,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
           >
             Map not found
           </div>
+          {isPasswordLink && <PasswordWarningFooter publicUrl={null} />}
         </div>
       ),
       // 404 + no-store so a transient API failure isn't cached as the permanent card
@@ -115,7 +117,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
     : 'data:image/png;base64,' +
       fs.readFileSync('./public/home-megaphone-square.png').toString('base64');
 
-  const thumbSize = isPasswordLink ? 380 : 480;
+  const thumbSize = isPasswordLink ? 440 : 480;
 
   return new ImageResponse(
     (
@@ -129,17 +131,17 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
           fontFamily: "'Nunito', sans-serif",
         }}
       >
-        {isPasswordLink ? (
-          <PasswordWarningBanner publicUrl={publicShareUrl(mapDocument)} />
-        ) : (
-          <div style={{display: 'flex', height: '14px', backgroundColor: DISTRICTR_BLUE}} />
-        )}
+        <div style={{display: 'flex', height: '14px', backgroundColor: DISTRICTR_BLUE}} />
         <div
           style={{
             display: 'flex',
             flexDirection: 'row',
-            flexGrow: 1,
-            padding: isPasswordLink ? '32px 56px' : '48px 56px',
+            // Take only the space left over, clipping a long title + description
+            // here rather than pushing the warning strip off the image
+            flex: '1 1 0',
+            minHeight: 0,
+            overflow: 'hidden',
+            padding: isPasswordLink ? '40px 56px' : '48px 56px',
           }}
         >
           <div
@@ -187,6 +189,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
             </div>
             <h1
               style={{
+                flexShrink: 0,
                 fontSize: title.length > 40 ? '52px' : '64px',
                 fontWeight: 700,
                 color: '#0f172a',
@@ -199,6 +202,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
             {!!mapDocument.map_module && (
               <p
                 style={{
+                  flexShrink: 0,
                   fontSize: '30px',
                   color: DISTRICTR_BLUE,
                   fontWeight: 700,
@@ -209,7 +213,15 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
               </p>
             )}
             {!!description && (
-              <p style={{fontSize: '26px', color: '#475569', lineHeight: 1.4, margin: '16px 0 0'}}>
+              <p
+                style={{
+                  flexShrink: 0,
+                  fontSize: '26px',
+                  color: '#475569',
+                  lineHeight: 1.4,
+                  margin: '16px 0 0',
+                }}
+              >
                 {description}
               </p>
             )}
@@ -237,6 +249,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
             />
           </div>
         </div>
+        {isPasswordLink && <PasswordWarningFooter publicUrl={publicShareUrl(mapDocument)} />}
       </div>
     ),
     {
