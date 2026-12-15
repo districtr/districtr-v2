@@ -1,10 +1,12 @@
 import {expect, test} from 'bun:test';
 import {
-  districtShortLabel,
+  chambersWithSeatCount,
   formatDeviationShare,
+  formatSignedPeople,
   formatTopToBottom,
   idealSizeExpression,
   planKindFromSlug,
+  planKindOfMap,
   planStateName,
   planStructureSentence,
   topToBottomPeople,
@@ -28,21 +30,51 @@ test('a plan in one known state names the state', () => {
   expect(planStateName(undefined)).toBeNull();
 });
 
+const coloradoMaps = [
+  {districtr_map_slug: 'co_congressional_districts_v2', num_districts: 8, statefps: ['08']},
+  {districtr_map_slug: 'co_state_house_districts_v2', num_districts: 65, statefps: ['08']},
+  {districtr_map_slug: 'co_state_senate_districts_v2', num_districts: 35, statefps: ['08']},
+  {districtr_map_slug: 'co_custom_districts_v2', num_districts: 8, statefps: ['08']},
+  {districtr_map_slug: 'ut_state_senate_districts_v2', num_districts: 29, statefps: ['49']},
+];
+
+test("a map's boundary type names its kind before its slug does", () => {
+  const map = {districtr_map_slug: 'xx_plan_a', num_districts: 8};
+  expect(planKindOfMap({...map, boundary_type: 'Congressional'})).toBe('congressional');
+  expect(planKindOfMap({...map, boundary_type: 'State Senate'})).toBe('state_senate');
+  expect(planKindOfMap({...map, boundary_type: 'State House'})).toBe('state_house');
+  expect(planKindOfMap({...coloradoMaps[0], boundary_type: 'Custom'})).toBe('other');
+  expect(planKindOfMap({...coloradoMaps[0], boundary_type: null})).toBe('congressional');
+});
+
+test('a plan matches the chambers of its state with the same number of seats', () => {
+  expect(chambersWithSeatCount(8, ['08'], coloradoMaps)).toEqual(['congressional']);
+  expect(chambersWithSeatCount(35, ['08'], coloradoMaps)).toEqual(['state_senate']);
+  expect(chambersWithSeatCount(10, ['08'], coloradoMaps)).toEqual([]);
+  expect(chambersWithSeatCount(29, ['08'], coloradoMaps)).toEqual([]);
+  expect(chambersWithSeatCount(8, ['08', '49'], coloradoMaps)).toEqual([]);
+  expect(chambersWithSeatCount(8, undefined, coloradoMaps)).toEqual([]);
+  const sameCount = [...coloradoMaps, {...coloradoMaps[2], num_districts: 8}];
+  expect(chambersWithSeatCount(8, ['08'], sameCount)).toEqual(['congressional', 'state_senate']);
+});
+
 test('the plan-type sentence names the state and the seats where known', () => {
-  expect(planStructureSentence(8, 'Colorado', 'congressional')).toBe(
-    'The plan has 8 districts in Colorado, matching the current structure for U.S. House (Congressional) seats.'
+  expect(planStructureSentence(8, 'Colorado', ['congressional'])).toBe(
+    'This plan aims to draw 8 districts in Colorado, matching the current structure for U.S. House (Congressional) seats.'
   );
-  expect(planStructureSentence(65, 'Colorado', 'state_house')).toBe(
-    'The plan has 65 districts in Colorado, matching the current structure for State House seats.'
+  expect(planStructureSentence(65, 'Colorado', ['state_house'])).toBe(
+    'This plan aims to draw 65 districts in Colorado, matching the current structure for State House seats.'
   );
-  expect(planStructureSentence(35, 'Colorado', 'state_senate')).toBe(
-    'The plan has 35 districts in Colorado, matching the current structure for State Senate seats.'
+  expect(planStructureSentence(8, 'Colorado', ['congressional', 'state_senate'])).toBe(
+    'This plan aims to draw 8 districts in Colorado, matching the current structure for U.S. House (Congressional) and State Senate seats.'
   );
-  expect(planStructureSentence(8, 'Colorado', 'other')).toBe(
-    'The plan has 8 districts in Colorado.'
+  expect(planStructureSentence(10, 'Colorado', [])).toBe(
+    'This plan aims to draw 10 districts in Colorado.'
   );
-  expect(planStructureSentence(8, null, 'congressional')).toBe('The plan has 8 districts.');
-  expect(planStructureSentence(1, null, 'other')).toBe('The plan has 1 district.');
+  expect(planStructureSentence(8, null, ['congressional'])).toBe(
+    'This plan aims to draw 8 districts.'
+  );
+  expect(planStructureSentence(1, null, [])).toBe('This plan aims to draw 1 district.');
 });
 
 test('ideal size names its rounding only for an inexact division', () => {
@@ -73,7 +105,8 @@ test('the top-to-bottom cell gives people and percentage', () => {
   expect(formatTopToBottom(2083 / 721714, undefined)).toBe('0.29%');
 });
 
-test('a district reads as its label, or D and its number', () => {
-  expect(districtShortLabel(8, null)).toBe('D8');
-  expect(districtShortLabel(8, {'8': 'North'})).toBe('North');
+test('a deviation from ideal size carries its sign', () => {
+  expect(formatSignedPeople(83)).toBe('+83');
+  expect(formatSignedPeople(-2000)).toBe('−2,000');
+  expect(formatSignedPeople(0)).toBe('0');
 });

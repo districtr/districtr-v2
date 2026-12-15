@@ -1,17 +1,20 @@
 'use client';
+import {Fragment} from 'react';
 import * as Accordion from '@radix-ui/react-accordion';
 import {Flex, Text, Heading, Table} from '@radix-ui/themes';
 import {DistrictLabel} from './DistrictLabel';
 import {TriangleRightIcon} from '@radix-ui/react-icons';
 import {useMapStore} from '@store/mapStore';
+import {useQuery} from '@tanstack/react-query';
+import {getAvailableDistrictrMaps} from '@utils/api/apiHandlers/getAvailableDistrictrMaps';
 import {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
 import {useDistrictHover} from '@/app/hooks/useDistrictHover';
 import {useZoomToDistrict} from '@/app/hooks/useZoomToDistrict';
-import {HoverTrigger, hoverHandlers} from './HoverTrigger';
-import {districtHeading} from '@/app/utils/zoneLabels';
+import {hoverHandlers} from './HoverTrigger';
 import {drawnDistrictCount, isPlanComplete} from './planCompleteness';
 import {
-  districtShortLabel,
+  chambersWithSeatCount,
+  formatSignedPeople,
   formatTopToBottom,
   idealSizeExpression,
   planKindFromSlug,
@@ -25,19 +28,34 @@ interface BasicsSectionProps {
 
 export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
   const mapDocument = useMapStore(state => state.mapDocument);
-  const zoneAliases = mapDocument?.map_metadata?.zone_aliases;
   const {onDistrictEnter, onDistrictLeave} = useDistrictHover();
   const zoomToDistrict = useZoomToDistrict();
 
   const dataSource = mapDocument?.data_source_name ?? null;
   const planDistricts = mapDocument?.num_districts ?? null;
+  const {data: stateMaps} = useQuery({
+    queryKey: ['districtr-maps', 'states'],
+    queryFn: async () => {
+      const result = await getAvailableDistrictrMaps({});
+      if (!result.ok) throw new Error(result.error.detail);
+      return result.response;
+    },
+    staleTime: Infinity,
+  });
+  // The chambers whose seat count the plan matches; without the map list, the chamber
+  // the plan's own map is drawn for.
+  const ownKind = planKindFromSlug(mapDocument?.districtr_map_slug);
+  const matchedChambers =
+    planDistricts === null
+      ? []
+      : stateMaps
+        ? chambersWithSeatCount(planDistricts, mapDocument?.statefps, stateMaps)
+        : ownKind === 'other'
+          ? []
+          : [ownKind];
   const structureSentence =
     planDistricts !== null && planDistricts > 0
-      ? planStructureSentence(
-          planDistricts,
-          planStateName(mapDocument?.statefps),
-          planKindFromSlug(mapDocument?.districtr_map_slug)
-        )
+      ? planStructureSentence(planDistricts, planStateName(mapDocument?.statefps), matchedChambers)
       : null;
 
   const {assigned_units, unassigned_population, population_deviation, contiguous} = evaluation;
@@ -187,61 +205,60 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
             <div style={{width: 'fit-content', maxWidth: '100%', overflowX: 'auto'}}>
               <Table.Root size="1" variant="surface">
                 <Table.Body>
-                  {/* The evaluation reports which districts are the extremes and their
-                      difference, so these two rows name the districts alone. */}
                   {(
                     [
-                      ['Most populous', population_deviation.most_populous_district],
-                      ['Least populous', population_deviation.least_populous_district],
+                      [
+                        'Most populous',
+                        population_deviation.most_populous_district,
+                        population_deviation.most_populous_deviation,
+                      ],
+                      [
+                        'Least populous',
+                        population_deviation.least_populous_district,
+                        population_deviation.least_populous_deviation,
+                      ],
                     ] as const
-                  ).map(([rowName, zone]) => (
+                  ).map(([rowName, zone, deviation]) => (
                     <Table.Row key={rowName}>
-                      <Table.Cell justify="center">
+                      <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
                         <Text size="2">{rowName}</Text>
                       </Table.Cell>
-                      <Table.Cell justify="center">
-                        <Text size="2" wrap="nowrap">
-                          <HoverTrigger
-                            bold
-                            onEnter={() => onDistrictEnter([zone])}
-                            onLeave={onDistrictLeave}
-                          >
-                            {districtHeading(zone, zoneAliases)}
-                          </HoverTrigger>
+                      <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                        <DistrictLabel
+                          zone={zone}
+                          onClick={() => zoomToDistrict(zone)}
+                          {...hoverHandlers(() => onDistrictEnter([zone]), onDistrictLeave)}
+                        />
+                      </Table.Cell>
+                      <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                        <Text size="2" weight="bold" wrap="nowrap">
+                          {deviation != null && formatSignedPeople(deviation)}
                         </Text>
                       </Table.Cell>
-                      <Table.Cell />
                     </Table.Row>
                   ))}
                   <Table.Row>
-                    <Table.Cell justify="center">
+                    <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
                       <Text size="2">Top-to-bottom</Text>
                     </Table.Cell>
-                    <Table.Cell justify="center">
-                      <Text size="2" wrap="nowrap">
-                        <HoverTrigger
-                          bold
-                          onEnter={() =>
-                            onDistrictEnter([
-                              population_deviation.most_populous_district,
-                              population_deviation.least_populous_district,
-                            ])
-                          }
-                          onLeave={onDistrictLeave}
-                        >
-                          {districtShortLabel(
-                            population_deviation.most_populous_district,
-                            zoneAliases
-                          )}{' '}
-                          −{' '}
-                          {districtShortLabel(
-                            population_deviation.least_populous_district,
-                            zoneAliases
-                          )}
-                        </HoverTrigger>
-                      </Text>
+                    <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                      <Flex align="center" justify="center" gap="1">
+                        {[
+                          population_deviation.most_populous_district,
+                          population_deviation.least_populous_district,
+                        ].map((zone, index) => (
+                          <Fragment key={index}>
+                            {index > 0 && <Text size="2">−</Text>}
+                            <DistrictLabel
+                              zone={zone}
+                              onClick={() => zoomToDistrict(zone)}
+                              {...hoverHandlers(() => onDistrictEnter([zone]), onDistrictLeave)}
+                            />
+                          </Fragment>
+                        ))}
+                      </Flex>
                     </Table.Cell>
-                    <Table.Cell justify="center">
+                    <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
                       <Text size="2" weight="bold" wrap="nowrap">
                         {formatTopToBottom(
                           population_deviation.top_to_bottom_deviation,

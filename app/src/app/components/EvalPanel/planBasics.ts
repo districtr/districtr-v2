@@ -1,14 +1,23 @@
 import {FIPS_TO_NAME} from '@constants/meta/usStates';
-import type {ZoneAliases} from '@/app/utils/zoneLabels';
 
-/** The seats a plan's districts stand for, read from its map; 'other' for custom maps. */
+/** The seats a map's districts stand for; 'other' for custom maps. */
 export type PlanKind = 'congressional' | 'state_house' | 'state_senate' | 'other';
 
-/** The seats each plan kind is drawn for, as the plan-type sentence names them. */
-const PLAN_KIND_SEATS: Record<Exclude<PlanKind, 'other'>, string> = {
+/** A legislative body with a fixed number of seats in a state. */
+export type Chamber = Exclude<PlanKind, 'other'>;
+
+/** The seats of each chamber, as the plan-type sentence names them, in the order it lists them. */
+const CHAMBER_SEATS: Record<Chamber, string> = {
   congressional: 'U.S. House (Congressional)',
-  state_house: 'State House',
   state_senate: 'State Senate',
+  state_house: 'State House',
+};
+
+const BOUNDARY_TYPE_KINDS: Record<string, PlanKind> = {
+  congressional: 'congressional',
+  'state senate': 'state_senate',
+  'state house': 'state_house',
+  custom: 'other',
 };
 
 /**
@@ -25,24 +34,67 @@ export const planKindFromSlug = (slug: string | null | undefined): PlanKind => {
   return 'other';
 };
 
+/** A map as the chamber lookup reads it. */
+export interface ChamberMap {
+  districtr_map_slug: string;
+  num_districts: number | null;
+  statefps?: string[] | null;
+  boundary_type?: string | null;
+}
+
+/** A map's kind: its boundary type where the map states one, else what its slug names. */
+export const planKindOfMap = (map: ChamberMap): PlanKind =>
+  BOUNDARY_TYPE_KINDS[map.boundary_type?.trim().toLowerCase() ?? ''] ??
+  planKindFromSlug(map.districtr_map_slug);
+
+/**
+ * The chambers of the plan's state that have exactly as many seats as the plan has
+ * districts, read from the state's own chamber maps. Empty for a plan outside a single
+ * state.
+ */
+export const chambersWithSeatCount = (
+  numDistricts: number,
+  statefps: string[] | null | undefined,
+  maps: ChamberMap[]
+): Chamber[] => {
+  if (statefps?.length !== 1) return [];
+  const matched = new Set(
+    maps
+      .filter(
+        map =>
+          map.statefps?.length === 1 &&
+          map.statefps[0] === statefps[0] &&
+          map.num_districts === numDistricts
+      )
+      .map(planKindOfMap)
+  );
+  return (Object.keys(CHAMBER_SEATS) as Chamber[]).filter(chamber => matched.has(chamber));
+};
+
 /** The state's name when the plan lies in exactly one known state, else null. */
 export const planStateName = (statefps: string[] | null | undefined): string | null =>
   statefps?.length === 1 ? (FIPS_TO_NAME[statefps[0]] ?? null) : null;
 
 /**
- * "The plan has 8 districts in Colorado, matching the current structure for U.S. House
- * (Congressional) seats." The state and the seats are named only where known.
+ * "This plan aims to draw 8 districts in Colorado, matching the current structure for U.S.
+ * House (Congressional) seats." The state is named where known, and the seats for each
+ * chamber whose seat count the plan matches.
  */
 export const planStructureSentence = (
   numDistricts: number,
   stateName: string | null,
-  kind: PlanKind
+  chambers: Chamber[]
 ): string => {
   const districts = `${numDistricts.toLocaleString('en-US')} district${numDistricts === 1 ? '' : 's'}`;
-  if (stateName === null) return `The plan has ${districts}.`;
-  const located = `The plan has ${districts} in ${stateName}`;
-  if (kind === 'other') return `${located}.`;
-  return `${located}, matching the current structure for ${PLAN_KIND_SEATS[kind]} seats.`;
+  if (stateName === null) return `This plan aims to draw ${districts}.`;
+  const located = `This plan aims to draw ${districts} in ${stateName}`;
+  if (chambers.length === 0) return `${located}.`;
+  const names = chambers.map(chamber => CHAMBER_SEATS[chamber]);
+  const listed =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${located}, matching the current structure for ${listed} seats.`;
 };
 
 /**
@@ -85,6 +137,9 @@ export const formatTopToBottom = (
   return `${people.toLocaleString('en-US')} (${share})`;
 };
 
-/** A district in a compact cell: its stored label, or "D8" for a default one. */
-export const districtShortLabel = (zone: number, aliases: ZoneAliases): string =>
-  aliases?.[zone] ?? `D${zone}`;
+/** People from ideal size with their sign, e.g. "+83", "−2,000" (U+2212) or "0". */
+export const formatSignedPeople = (people: number): string => {
+  const magnitude = Math.abs(people).toLocaleString('en-US');
+  if (people === 0) return magnitude;
+  return `${people > 0 ? '+' : '−'}${magnitude}`;
+};

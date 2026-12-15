@@ -56,6 +56,9 @@ export interface DistrictrMap {
   tiles_s3_path: string | null;
   num_districts: number | null;
   map_type: MapType;
+  statefps?: string[] | null;
+  /** "Congressional", "State Senate", "State House" or "Custom", where the map states one. */
+  boundary_type?: string | null;
 }
 
 export interface StatusObject {
