@@ -31,6 +31,7 @@ const PasswordWarningFooter = ({publicUrl}: {publicUrl: string | null}) => (
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: '24px',
+      flexShrink: 0,
       backgroundColor: '#fef2f2',
       borderTop: '2px solid #fecaca',
       color: '#b91c1c',
@@ -135,7 +136,11 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
           style={{
             display: 'flex',
             flexDirection: 'row',
-            flexGrow: 1,
+            // Take only the space left over, clipping a long title + description
+            // here rather than pushing the warning strip off the image
+            flex: '1 1 0',
+            minHeight: 0,
+            overflow: 'hidden',
             padding: isPasswordLink ? '40px 56px' : '48px 56px',
           }}
         >
@@ -184,6 +189,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
             </div>
             <h1
               style={{
+                flexShrink: 0,
                 fontSize: title.length > 40 ? '52px' : '64px',
                 fontWeight: 700,
                 color: '#0f172a',
@@ -196,6 +202,7 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
             {!!mapDocument.map_module && (
               <p
                 style={{
+                  flexShrink: 0,
                   fontSize: '30px',
                   color: DISTRICTR_BLUE,
                   fontWeight: 700,
@@ -206,7 +213,15 @@ export async function GET(request: Request, {params}: {params: Promise<{id: stri
               </p>
             )}
             {!!description && (
-              <p style={{fontSize: '26px', color: '#475569', lineHeight: 1.4, margin: '16px 0 0'}}>
+              <p
+                style={{
+                  flexShrink: 0,
+                  fontSize: '26px',
+                  color: '#475569',
+                  lineHeight: 1.4,
+                  margin: '16px 0 0',
+                }}
+              >
                 {description}
               </p>
             )}
