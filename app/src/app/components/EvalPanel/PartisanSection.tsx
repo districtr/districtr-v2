@@ -435,130 +435,140 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                     <PovSwitcher pov={pov} setPov={setPov} />
                     {ftvSelectors}
                   </Flex>
-                  <Flex mb="2" gap="5" align="center" wrap="wrap">
-                    <div style={{width: 'fit-content', overflowX: 'auto', maxWidth: '100%'}}>
-                      <Table.Root size="1" variant="surface">
-                        <Table.Header>
-                          <Table.Row>
-                            <Table.ColumnHeaderCell justify="center">
-                              Election
-                            </Table.ColumnHeaderCell>
-                            {/* Diff is the seat share minus the next column: the target seat
+                  <div
+                    className="mb-2"
+                    style={{width: 'fit-content', overflowX: 'auto', maxWidth: '100%'}}
+                  >
+                    <Table.Root size="1" variant="surface">
+                      <Table.Header>
+                        <Table.Row>
+                          <Table.ColumnHeaderCell justify="center">Election</Table.ColumnHeaderCell>
+                          {/* Diff is the seat share minus the next column: the target seat
                               share under the efficiency gap, the vote share under
                               proportionality. */}
-                            <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
-                              {pov === 'dem' ? 'D' : 'R'} Seat
-                              <br />
-                              Share
-                            </Table.ColumnHeaderCell>
-                            <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
-                              {ftvMeasure === 'simplified_efficiency_gap' ? (
-                                <HoverCard.Root
-                                  openDelay={ELECTION_LIST_OPEN_DELAY_MS}
-                                  closeDelay={0}
-                                >
-                                  <HoverCard.Trigger>
-                                    <button
-                                      type="button"
-                                      style={{
-                                        ...HOVER_BTN_STYLE,
-                                        fontWeight: 'bold',
-                                        color: 'inherit',
-                                      }}
-                                    >
-                                      Efficiency Gap
-                                      <br />
-                                      Target
-                                    </button>
-                                  </HoverCard.Trigger>
-                                  <HoverCard.Content size="1">
-                                    <Text size="2">
-                                      50% + 2 × ({pov === 'dem' ? 'D' : 'R'} vote share − 50%), kept
-                                      between 0% and 100%
-                                    </Text>
-                                  </HoverCard.Content>
-                                </HoverCard.Root>
-                              ) : (
-                                <>
-                                  {pov === 'dem' ? 'D' : 'R'} Vote
-                                  <br />
-                                  Share
-                                </>
-                              )}
-                            </Table.ColumnHeaderCell>
-                            <Table.ColumnHeaderCell justify="center">Diff</Table.ColumnHeaderCell>
-                            <Table.ColumnHeaderCell justify="center">
-                              Close enough
-                              <br />({formatFtvThreshold(ftvOutcome.threshold)} Threshold)
-                            </Table.ColumnHeaderCell>
-                          </Table.Row>
-                        </Table.Header>
-                        <Table.Body>
-                          {ftvOutcome.elections.map(
-                            ({key, demSeatShare, demTarget, demAdvantage, verdict}) => (
-                              <Table.Row key={key}>
-                                <Table.Cell justify="center">
-                                  <Text size="2" weight="bold" wrap="nowrap">
-                                    {formatElectionKey(key)}
+                          <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
+                            {pov === 'dem' ? 'D' : 'R'} Seat
+                            <br />
+                            Share
+                          </Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
+                            {ftvMeasure === 'simplified_efficiency_gap' ? (
+                              <HoverCard.Root
+                                openDelay={ELECTION_LIST_OPEN_DELAY_MS}
+                                closeDelay={0}
+                              >
+                                <HoverCard.Trigger>
+                                  <button
+                                    type="button"
+                                    style={{
+                                      ...HOVER_BTN_STYLE,
+                                      fontWeight: 'bold',
+                                      color: 'inherit',
+                                    }}
+                                  >
+                                    {pov === 'dem' ? 'D' : 'R'} Efficiency Gap
+                                    <br />
+                                    Target
+                                  </button>
+                                </HoverCard.Trigger>
+                                <HoverCard.Content size="1">
+                                  <Text size="2">
+                                    50% + 2 × ({pov === 'dem' ? 'D' : 'R'} vote share − 50%), kept
+                                    between 0% and 100%
                                   </Text>
-                                </Table.Cell>
-                                <Table.Cell justify="center">
-                                  <Text size="2" wrap="nowrap">
-                                    {formatShare(povShare(demSeatShare))}
-                                  </Text>
-                                </Table.Cell>
-                                <Table.Cell justify="center">
-                                  <Text size="2" wrap="nowrap">
-                                    {formatShare(povShare(demTarget))}
-                                  </Text>
-                                </Table.Cell>
+                                </HoverCard.Content>
+                              </HoverCard.Root>
+                            ) : (
+                              <>
+                                {pov === 'dem' ? 'D' : 'R'} Vote
+                                <br />
+                                Share
+                              </>
+                            )}
+                          </Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center">Diff</Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center">
+                            Close enough
+                            <br />({formatFtvThreshold(ftvOutcome.threshold)} Threshold)
+                          </Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center">
+                            Test result
+                          </Table.ColumnHeaderCell>
+                        </Table.Row>
+                      </Table.Header>
+                      <Table.Body>
+                        {ftvOutcome.elections.map(
+                          ({key, demSeatShare, demTarget, demAdvantage, verdict}, index) => (
+                            <Table.Row key={key}>
+                              <Table.Cell justify="center">
+                                <Text size="2" weight="bold" wrap="nowrap">
+                                  {formatElectionKey(key)}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell justify="center">
+                                <Text size="2" wrap="nowrap">
+                                  {formatShare(povShare(demSeatShare))}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell justify="center">
+                                <Text size="2" wrap="nowrap">
+                                  {formatShare(povShare(demTarget))}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell
+                                justify="center"
+                                style={{
+                                  backgroundColor: scaledBg(demAdvantage, ftvDiffCutoff),
+                                  color: scaledTextColor(demAdvantage, ftvDiffCutoff),
+                                }}
+                              >
+                                <Text size="2" wrap="nowrap">
+                                  {formatFtvDiff(demAdvantage)}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell justify="center">
+                                <Text size="2" wrap="nowrap">
+                                  {verdict === 'pass' ? (
+                                    <CheckIcon
+                                      aria-label="Close enough"
+                                      style={{...VERDICT_ICON_STYLE, color: 'var(--green-9)'}}
+                                    />
+                                  ) : (
+                                    <>
+                                      <Cross2Icon
+                                        aria-label="Not close enough"
+                                        style={VERDICT_ICON_STYLE}
+                                      />{' '}
+                                      (
+                                      <span style={{color: verdict === 'dem' ? DEM : REP}}>
+                                        {verdict === 'dem' ? 'D' : 'R'} tilt
+                                      </span>
+                                      )
+                                    </>
+                                  )}
+                                </Text>
+                              </Table.Cell>
+                              {/* The plan's result: one cell beside all the elections. */}
+                              {index === 0 && (
                                 <Table.Cell
+                                  rowSpan={ftvOutcome.elections.length}
                                   justify="center"
                                   style={{
-                                    backgroundColor: scaledBg(demAdvantage, ftvDiffCutoff),
-                                    color: scaledTextColor(demAdvantage, ftvDiffCutoff),
+                                    verticalAlign: 'middle',
+                                    boxShadow: 'inset 1px 0 var(--gray-a5)',
                                   }}
                                 >
-                                  <Text size="2" wrap="nowrap">
-                                    {formatFtvDiff(demAdvantage)}
+                                  <Text size="4" weight="bold">
+                                    {ftvOutcome.passes ? 'PASS' : 'FAIL'}
                                   </Text>
                                 </Table.Cell>
-                                <Table.Cell justify="center">
-                                  <Text size="2" wrap="nowrap">
-                                    {verdict === 'pass' ? (
-                                      <CheckIcon
-                                        aria-label="Close enough"
-                                        style={{...VERDICT_ICON_STYLE, color: 'var(--green-9)'}}
-                                      />
-                                    ) : (
-                                      <>
-                                        <Cross2Icon
-                                          aria-label="Not close enough"
-                                          style={VERDICT_ICON_STYLE}
-                                        />{' '}
-                                        (
-                                        <span style={{color: verdict === 'dem' ? DEM : REP}}>
-                                          {verdict === 'dem' ? 'D' : 'R'} tilt
-                                        </span>
-                                        )
-                                      </>
-                                    )}
-                                  </Text>
-                                </Table.Cell>
-                              </Table.Row>
-                            )
-                          )}
-                        </Table.Body>
-                      </Table.Root>
-                    </div>
-                    <Text
-                      size="7"
-                      weight="bold"
-                      style={{color: ftvOutcome.passes ? 'var(--green-9)' : 'var(--red-9)'}}
-                    >
-                      {ftvOutcome.passes ? 'PASS' : 'FAIL'}
-                    </Text>
-                  </Flex>
+                              )}
+                            </Table.Row>
+                          )
+                        )}
+                      </Table.Body>
+                    </Table.Root>
+                  </div>
                   <Text size="2" mb="3" as="p">
                     This is close enough <strong>{ftvOutcome.passCount} out of 4 times</strong>, so
                     it {ftvOutcome.passes ? 'passes' : 'does not pass'} the test. (
@@ -739,9 +749,32 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                         tionality
                       </Table.ColumnHeaderCell>
                       <Table.ColumnHeaderCell justify="center" style={{width: '9ch'}}>
-                        Efficiency
-                        <br />
-                        Gap
+                        <HoverCard.Root openDelay={ELECTION_LIST_OPEN_DELAY_MS} closeDelay={0}>
+                          <HoverCard.Trigger>
+                            <button
+                              type="button"
+                              style={{...HOVER_BTN_STYLE, fontWeight: 'bold', color: 'inherit'}}
+                            >
+                              Efficiency
+                              <br />
+                              Gap
+                            </button>
+                          </HoverCard.Trigger>
+                          <HoverCard.Content size="1" maxWidth="340px">
+                            <Text size="2" as="p" mb="2">
+                              This is the standard efficiency gap. It counts wasted votes district
+                              by district: votes for the losing party, and the winner&apos;s votes
+                              beyond the majority needed to win. The gap is the difference between
+                              the two parties&apos; wasted votes, as a share of all votes.
+                            </Text>
+                            <Text size="2" as="p">
+                              The Freedom-To-Vote Test above uses the simplified efficiency gap:
+                              seat share minus a target of 50% + 2 × (vote share − 50%), which needs
+                              only statewide totals. The two agree when every district casts the
+                              same number of votes, and differ as turnout varies between districts.
+                            </Text>
+                          </HoverCard.Content>
+                        </HoverCard.Root>
                       </Table.ColumnHeaderCell>
                       <Table.ColumnHeaderCell justify="center" style={{width: '9ch'}}>
                         Mean
