@@ -43,9 +43,11 @@ export default function DataPage() {
         </Link>
         . Dave&apos;s Redistricting obtains precinct-level election results joined to precinct
         boundaries from partner organizations, chiefly the Voting and Election Science Team (VEST)
-        and the Redistricting Data Hub (RDH), and distributes each precinct&apos;s votes among its
-        census blocks in proportion to block population, so block-level election results are
-        estimates.
+        and the Redistricting Data Hub (RDH), and{' '}
+        <Link href="https://github.com/dra2020/disagg_agg" target="_blank">
+          distributes each precinct&apos;s votes among its census blocks
+        </Link>{' '}
+        in proportion to block population, so block-level election results are estimates.
       </Text>
       <CTA />
     </Flex>
