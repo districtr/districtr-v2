@@ -136,6 +136,12 @@ def batch_create_graphs(
     help="Comma-separated numeric CSV columns to add",
 )
 @click.option("--out-dir", default=None, help="Output directory (default: OUT_SCRATCH)")
+@click.option(
+    "--overwrite",
+    is_flag=True,
+    default=False,
+    help="Replace the values of columns the GeoPackages already have",
+)
 def add_block_columns_cmd(
     blocks_gpkg: str,
     parent_gpkg: str,
@@ -144,6 +150,7 @@ def add_block_columns_cmd(
     id_column: str,
     columns: str,
     out_dir: str | None,
+    overwrite: bool,
 ) -> None:
     """Add block-level CSV columns to a block GeoPackage and sum them into its parent."""
     blocks_out, parent_out = add_block_columns(
@@ -154,5 +161,6 @@ def add_block_columns_cmd(
         id_column=id_column,
         columns=columns.split(","),
         out_dir=out_dir,
+        overwrite=overwrite,
     )
     logger.info(f"Wrote {blocks_out} and {parent_out}")

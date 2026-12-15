@@ -803,6 +803,7 @@ def test_county_table_recovers_after_transient_failure():
     singleton = CountyContext()
     mock_load = MagicMock(side_effect=[ValueError("transient"), good])
     singleton._load = mock_load  # type: ignore
+    singleton._stamp = MagicMock(return_value=None)  # type: ignore
 
     with pytest.raises(ValueError):
         singleton._table(table, MagicMock())
@@ -1117,6 +1118,34 @@ def test_eguia_ideal_refreshes_for_column_added_after_caching(eguia_context):
             )
         )
         session.commit()
+
+
+def test_county_data_reloads_when_the_layer_timestamp_changes(eguia_context):
+    """Values replaced in an existing column reach the county data in memory
+    once the layer's `gerrydbtable.updated_at` changes, and not before."""
+    session = eguia_context.session
+    dem, rep = ElectionPartyKey("pres_2016_dem"), ElectionPartyKey("pres_2016_rep")
+    dem_before = COUNTY_CONTEXT.eguia_ideal(PARENT_GRID_NAME, dem, session)
+    rep_before = COUNTY_CONTEXT.eguia_ideal(PARENT_GRID_NAME, rep, session)
+    assert dem_before != rep_before
+
+    session.execute(
+        sqlalchemy.text(
+            f"UPDATE gerrydb.{PARENT_GRID_NAME} "
+            "SET pres_2016_dem = pres_2016_rep, pres_2016_rep = pres_2016_dem"
+        )
+    )
+    assert COUNTY_CONTEXT.eguia_ideal(PARENT_GRID_NAME, dem, session) == dem_before
+
+    session.execute(
+        sqlalchemy.text(
+            "UPDATE gerrydbtable SET updated_at = updated_at + interval '1 second' "
+            "WHERE name = :name"
+        ),
+        {"name": PARENT_GRID_NAME},
+    )
+    assert COUNTY_CONTEXT.eguia_ideal(PARENT_GRID_NAME, dem, session) == rep_before
+    assert COUNTY_CONTEXT.eguia_ideal(PARENT_GRID_NAME, rep, session) == dem_before
 
 
 def test_compute_ideal_weights_won_counties_by_population():

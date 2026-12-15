@@ -11,6 +11,7 @@ import csv
 import dataclasses
 import logging
 
+from datetime import datetime
 from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import ClassVar, Iterable, NewType, cast
@@ -428,6 +429,8 @@ class CountyTable:
     # Per ElectionPartyKey (e.g. "pres_2020_dem"): the party's seat share if
     # districts were drawn at county granularity, weighted by population.
     ideals: dict[ElectionPartyKey, float]
+    # The layer's `gerrydbtable.updated_at` when it was aggregated.
+    stamp: datetime | None = None
 
 
 @dataclasses.dataclass
@@ -440,7 +443,9 @@ class CountyContext:
     (e.g. Navajo Nation) are handled correctly — a single gerrydb table may span
     counties in several states.
 
-    A table is loaded on first request by one aggregate query over its units. A
+    A table is loaded on first request by one aggregate query over its units, and
+    again whenever its `gerrydbtable.updated_at` differs from the one it was loaded
+    with; the layer import and `add-gerrydb-columns` both set that timestamp. A
     key missing from the loaded ideals (e.g. an election column added to the table
     since) reloads the table; a key still missing afterwards falls back to 0.0.
     """
@@ -520,13 +525,15 @@ class CountyContext:
     def _table(
         self, gerrydb_table: GerrydbTableName, session: sqlmodel.Session
     ) -> CountyTable:
-        """Return `gerrydb_table`'s counties, loading them on first request.
+        """Return `gerrydb_table`'s counties, loading them on first request and
+        again when the layer's `gerrydbtable.updated_at` has changed.
 
         Raises ValueError if the table can't be aggregated. Retried up to
         `MAX_LOAD_ATTEMPTS` times before raising to avoid hammering the DB.
         """
-        if gerrydb_table in self._tables:
-            return self._tables[gerrydb_table]
+        cached = self._tables.get(gerrydb_table)
+        if cached is not None and cached.stamp == self._stamp(gerrydb_table, session):
+            return cached
         if self._attempts.get(gerrydb_table, 0) >= self.MAX_LOAD_ATTEMPTS:
             raise ValueError(
                 f"County data for '{gerrydb_table}' failed to load after "
@@ -534,7 +541,19 @@ class CountyContext:
             )
         self._attempts[gerrydb_table] = self._attempts.get(gerrydb_table, 0) + 1
         self._tables[gerrydb_table] = self._load(gerrydb_table, session)
+        # Only consecutive failures count: a reload that succeeds starts over.
+        del self._attempts[gerrydb_table]
         return self._tables[gerrydb_table]
+
+    @staticmethod
+    def _stamp(
+        gerrydb_table: GerrydbTableName, session: sqlmodel.Session
+    ) -> datetime | None:
+        """The layer's `gerrydbtable.updated_at`, or None for an unregistered table."""
+        return session.execute(
+            sqlalchemy.text("SELECT updated_at FROM gerrydbtable WHERE name = :name"),
+            {"name": gerrydb_table},
+        ).scalar_one_or_none()
 
     def _load(
         self, gerrydb_table: GerrydbTableName, session: sqlmodel.Session
@@ -546,6 +565,9 @@ class CountyContext:
         and bare block paths (e.g. ``200510726002341`` → ``20051``).
         """
         safe_table = assert_safe_ident(gerrydb_table)
+        # Read before the aggregate: a fill committing in between leaves an older
+        # stamp on newer data, which costs one more reload and never a stale table.
+        stamp = self._stamp(gerrydb_table, session)
 
         # Must be a plain table (relkind='r'). Materialized views created by
         # create_shatterable_gerrydb_view are UNION ALL of parent + child layers;
@@ -608,6 +630,7 @@ class CountyContext:
                 if geoid
             },
             ideals=self._compute_ideal(counties),
+            stamp=stamp,
         )
 
     @staticmethod

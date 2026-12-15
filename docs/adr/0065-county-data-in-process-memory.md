@@ -16,4 +16,4 @@ The county-splits and Eguia metrics need each parent layer's counties: their pop
 
 ## Consequences
 
-Memory is bounded at about 2 MB per process: roughly 3,220 counties × two layer versions per state × about 40 numeric columns × 8 bytes, against about 2.6 GB per backend process. On the seven local layers the in-memory populations and ideals equal those computed from the table. A correction to the values of an existing column shows only after a backend restart.
+Memory is bounded at about 2 MB per process: roughly 3,220 counties × two layer versions per state × about 40 numeric columns × 8 bytes, against about 2.6 GB per backend process. On the seven local layers the in-memory populations and ideals equal those computed from the table. A correction to the values of an existing column shows on the next evaluation: `add-gerrydb-columns` sets the layer's `gerrydbtable.updated_at`, and each process reloads a layer whose timestamp has changed.

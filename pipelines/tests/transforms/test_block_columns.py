@@ -60,12 +60,12 @@ def _write_gpkgs(tmp_path: Path):
     return blocks_path, parent_path, graph_path
 
 
-def _write_csv(tmp_path: Path, blocks=BLOCKS) -> Path:
-    csv_path = tmp_path / "votes.csv"
+def _write_csv(tmp_path: Path, blocks=BLOCKS, dem=None, name="votes.csv") -> Path:
+    csv_path = tmp_path / name
     pd.DataFrame(
         {
             "geoid20": blocks,
-            "pres_24_dem": range(1, len(blocks) + 1),
+            "pres_24_dem": dem or range(1, len(blocks) + 1),
             "pres_24_rep": [100] * len(blocks),
         }
     ).to_csv(csv_path, index=False)
@@ -215,3 +215,68 @@ def test_refuses_existing_column(tmp_path):
     )
     with pytest.raises(ValueError, match="already has columns"):
         _run(first, first_parent, csv_path, graph_path, tmp_path / "b")
+
+
+def _add_integer_column(gpkg: Path, layer: str) -> None:
+    conn = sqlite3.connect(gpkg)
+    conn.execute(f'ALTER TABLE "{layer}" ADD COLUMN "pres_24_dem" INTEGER DEFAULT 7')
+    conn.commit()
+    conn.close()
+
+
+def test_overwrite_replaces_block_values_and_parent_sums(tmp_path):
+    blocks_path, parent_path, graph_path = _write_gpkgs(tmp_path)
+    first, first_parent = _run(
+        blocks_path, parent_path, _write_csv(tmp_path), graph_path, tmp_path / "a"
+    )
+    corrected = _write_csv(
+        tmp_path, dem=[10.5, 20, 30, 40, 50, 60], name="corrected.csv"
+    )
+    blocks_out, parent_out = _run(
+        first, first_parent, corrected, graph_path, tmp_path / "b", overwrite=True
+    )
+
+    blocks = gpd.read_file(blocks_out, layer="st_block_view").set_index("path")
+    assert blocks.loc[BLOCKS, "pres_24_dem"].tolist() == [10.5, 20, 30, 40, 50, 60]
+    assert blocks.loc[BLOCKS, "total_pop"].tolist() == BLOCK_POP
+    parents = gpd.read_file(parent_out, layer="st_vtd_view").set_index("path")
+    assert parents["pres_24_dem"].to_dict() == {
+        "vtd_A": 10.5 + 40,
+        "vtd_B": 20 + 50,
+        "vtd_C": 30 + 60,
+    }
+    assert parents["pres_24_rep"].tolist() == [200, 200, 200]
+
+
+def test_overwrite_keeps_integer_column_integer(tmp_path):
+    blocks_path, parent_path, graph_path = _write_gpkgs(tmp_path)
+    _add_integer_column(blocks_path, "st_block_view")
+    blocks_out, _ = _run(
+        blocks_path,
+        parent_path,
+        _write_csv(tmp_path),
+        graph_path,
+        tmp_path / "out",
+        overwrite=True,
+    )
+    conn = sqlite3.connect(blocks_out)
+    stored = conn.execute(
+        'SELECT "pres_24_dem", typeof("pres_24_dem") FROM st_block_view ORDER BY path'
+    ).fetchall()
+    conn.close()
+    assert sorted(stored) == [(n, "integer") for n in range(1, 7)]
+
+
+def test_overwrite_refuses_fractions_for_integer_column(tmp_path):
+    blocks_path, parent_path, graph_path = _write_gpkgs(tmp_path)
+    _add_integer_column(blocks_path, "st_block_view")
+    csv_path = _write_csv(tmp_path, dem=[1.5, 2, 3, 4, 5, 6])
+    with pytest.raises(ValueError, match="do not fit"):
+        _run(
+            blocks_path,
+            parent_path,
+            csv_path,
+            graph_path,
+            tmp_path / "out",
+            overwrite=True,
+        )
