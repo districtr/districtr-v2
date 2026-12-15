@@ -79,10 +79,6 @@ export const filterFeatures = ({
       if (!f.id) return false;
       if (_idCache.has(f.id.toString())) {
         return _idCache.get(f.id.toString()) ?? false;
-      } else if (!f.geometry) {
-        // A county-brush unit outside the loaded tiles; uncached so it's
-        // tested once its tile loads.
-        return false;
       } else {
         let intersected = false;
         if (f.geometry.type === 'Point') {

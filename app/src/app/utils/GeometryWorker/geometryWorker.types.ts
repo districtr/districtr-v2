@@ -158,6 +158,11 @@ export type GeometryWorkerClass = {
   getGeos: () => GeoJSON.FeatureCollection;
   getPropsById: (ids: string[]) => Array<MinGeoJSONFeature>;
   /**
+   * Ids of the units (blocks of broken units included) whose points fall inside
+   * any of the polygons.
+   */
+  getIdsInPolygons: (geometries: Array<GeoJSON.Polygon | GeoJSON.MultiPolygon>) => string[];
+  /**
    * Takes public district polygon features, computes their center of mass,
    * and loads the resulting points as pointData with zone assignments.
    * @param features - GeoJSON polygon/multipolygon features with zone and path properties.

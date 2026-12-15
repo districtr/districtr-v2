@@ -96,3 +96,19 @@ test('a repaint only re-places the zones it touched', async () => {
   );
   expect(await labels([2, -1, 22, 2.5])).toEqual({1: [5, 1], 2: [14, 1]});
 });
+
+test('getIdsInPolygons finds parent and block points inside, holes excluded', () => {
+  GeometryWorker.clear();
+  GeometryWorker.setPointData(fc([pt('in', 1, 1), pt('hole', 5, 5), pt('out', 20, 20)]));
+  GeometryWorker.setChildPointData(fc([pt('block', 9, 1)]));
+  const ring = (a: number, b: number) => [
+    [a, a],
+    [b, a],
+    [b, b],
+    [a, b],
+    [a, a],
+  ];
+  const withHole = {type: 'Polygon' as const, coordinates: [ring(0, 10), ring(4, 6)]};
+  expect(GeometryWorker.getIdsInPolygons([withHole]).sort()).toEqual(['block', 'in']);
+  expect(GeometryWorker.getIdsInPolygons([])).toEqual([]);
+});
