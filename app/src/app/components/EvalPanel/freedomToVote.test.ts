@@ -1,5 +1,13 @@
 import {expect, test} from 'bun:test';
-import {ftvAdvantage, ftvBenchmarkSeatShare, ftvThresholdShare} from './freedomToVote';
+import {
+  FTV_MEASURE_LABELS,
+  FTV_THRESHOLD_PERCENTS,
+  formatFtvThreshold,
+  ftvAdvantage,
+  ftvBenchmarkSeatShare,
+  ftvThresholdSelectable,
+  ftvThresholdShare,
+} from './freedomToVote';
 
 test('the efficiency gap benchmark moves twice as fast as the vote share', () => {
   expect(ftvBenchmarkSeatShare('efficiency_gap', 0.5)).toBeCloseTo(0.5);
@@ -31,4 +39,26 @@ test('the threshold is one district where that exceeds the selected percentage',
   expect(ftvThresholdShare(7, 8)).toBe(1 / 8);
   expect(ftvThresholdShare(10, 8)).toBe(1 / 8);
   expect(ftvThresholdShare(5, 15)).toBe(1 / 15);
+});
+
+test("thresholds below one seat are not selectable, except the bill's 7%", () => {
+  const selectable = (numDistricts: number) =>
+    FTV_THRESHOLD_PERCENTS.filter(percent => ftvThresholdSelectable(percent, numDistricts));
+  // One seat is 6.67% of 15 seats.
+  expect(selectable(15)).toEqual([7, 8, 9, 10]);
+  // One seat is 12.5% of 8 seats.
+  expect(selectable(8)).toEqual([7]);
+  // One seat is exactly 10% of 10 seats.
+  expect(selectable(10)).toEqual([7, 10]);
+  expect(selectable(52)).toEqual([5, 6, 7, 8, 9, 10]);
+});
+
+test('Target lists proportionality before the efficiency gap', () => {
+  expect(Object.values(FTV_MEASURE_LABELS)).toEqual(['Proportionality', 'Efficiency gap']);
+});
+
+test('threshold shares drop a trailing .0', () => {
+  expect(formatFtvThreshold(1 / 8)).toBe('12.5%');
+  expect(formatFtvThreshold(0.07)).toBe('7%');
+  expect(formatFtvThreshold(1 / 15)).toBe('6.7%');
 });
