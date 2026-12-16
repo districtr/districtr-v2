@@ -9,6 +9,7 @@ import {useAssignmentsStore} from '@store/assignmentsStore';
 import {useToolbarStore} from '@store/toolbarStore';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {MAP_MODES} from '@constants/map/mode';
+import {COUNTY_SOURCE_ID} from '@constants/map/layerIds';
 
 // The brush is always over county 17031.
 const map = {
@@ -49,6 +50,36 @@ describe('getFeaturesIntersectingCounties', () => {
     demographyService.hash = 'healed';
     getFiltered.mockImplementation(() => rows('P'));
     expect(brush()?.map(f => f.id)).toEqual(['P']);
+  });
+
+  describe('under a paint mask', () => {
+    const units = () =>
+      getFeaturesIntersectingCounties(map, {point: {x: 0, y: 0}} as any, 1)?.map(f => f.id);
+    const mask = (overlayId: string, featureId: string, unitIds?: Set<string>) =>
+      useOverlayStore.setState({paintConstraint: {overlayId, featureId, features: [], unitIds}});
+
+    beforeEach(() => {
+      spyOn(demographyService, 'getFiltered').mockImplementation(fips =>
+        rows(`${fips}-in`, `${fips}-out`)
+      );
+    });
+
+    test('paints only the units resolved inside an overlay mask', () => {
+      mask('cities', 'chicago', new Set(['17031-in']));
+      expect(units()).toEqual(['17031-in']);
+    });
+
+    test('paints nothing until the mask has resolved', () => {
+      mask('cities', 'chicago');
+      expect(units()).toEqual([]);
+    });
+
+    test('a county mask paints only that county', () => {
+      mask(COUNTY_SOURCE_ID, '17031');
+      expect(units()).toEqual(['17031-in', '17031-out']);
+      mask(COUNTY_SOURCE_ID, '17043');
+      expect(units()).toEqual([]);
+    });
   });
 
   // #872: each click filters against the locks and assignments as they are now.

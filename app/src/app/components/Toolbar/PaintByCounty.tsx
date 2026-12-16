@@ -1,7 +1,6 @@
 import {Card, Checkbox, Flex, Text} from '@radix-ui/themes';
 import {useMapStore} from '@/app/store/mapStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
-import {useOverlayStore} from '@/app/store/overlayStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
 import {useUiHintStore, useGuideTarget} from '@/app/store/uiHintStore';
 import {useFeatureFlagStore} from '@/app/store/featureFlagStore';
@@ -40,7 +39,6 @@ export default function PaintByCounty() {
   const paintByCounty = useMapControlsStore(state => state.mapOptions.paintByCounty);
   const setMapOptions = useMapControlsStore(state => state.setMapOptions);
   const access = useMapStore(state => state.mapStatus?.access);
-  const clearPaintConstraint = useOverlayStore(state => state.clearPaintConstraint);
   const activeTool = useMapControlsStore(state => state.activeTool);
   const inBlockView = useMapStore(state => state.captiveIds.size > 0);
   // County Brush is one of the "basic tools" now — it shares the same combined
@@ -61,8 +59,6 @@ export default function PaintByCounty() {
     setMapOptions({
       paintByCounty: !paintByCounty,
     });
-    // Clear overlay constraint when enabling county paint
-    if (!paintByCounty) clearPaintConstraint();
     // Break keeps its own single-unit selector while armed (the county one
     // would make the next break click shatter a whole county); the brush picks
     // the setting up when its tool is chosen (mapRenderSubs.renderCursor).

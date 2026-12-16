@@ -1,5 +1,7 @@
 import {expose} from 'comlink';
 import centerOfMass from '@turf/center-of-mass';
+import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
+import bbox from '@turf/bbox';
 import {GeometryWorkerClass, MinGeoJSONFeature} from './geometryWorker.types';
 import {LngLatBoundsLike} from 'maplibre-gl';
 import polylabel from 'polylabel';
@@ -345,6 +347,20 @@ const GeometryWorker: GeometryWorkerClass = {
       type: 'FeatureCollection',
       features,
     };
+  },
+  getIdsInPolygons(geometries) {
+    const {ids, x, y} = this.getPointIndex();
+    const shapes = geometries.map(geometry => ({geometry, box: bbox(geometry)}));
+    const inside: string[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      const p = [x[i], y[i]];
+      const hit = shapes.some(
+        ({geometry, box: [w, s, e, n]}) =>
+          p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n && booleanPointInPolygon(p, geometry)
+      );
+      if (hit) inside.push(ids[i]);
+    }
+    return inside;
   },
   setPublicFeatures(features: GeoJSON.Feature[]) {
     const points: GeoJSON.Feature<GeoJSON.Point>[] = [];
