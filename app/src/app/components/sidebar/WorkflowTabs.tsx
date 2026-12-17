@@ -8,6 +8,7 @@ import {MapValidation} from './MapValidation/MapValidation';
 import {SummaryPanel} from './SummaryPanel';
 import {AnimatedCollapse} from './AnimatedCollapse';
 import {CoalitionExpander} from './CoalitionExpander';
+import {FlatRowsContext} from './ConditionalScrollArea';
 import {ToolSettings} from '../Toolbar/Settings';
 import {useMapControlsStore} from '@store/mapControlsStore';
 import {useUiHintStore, useGuideTarget} from '@store/uiHintStore';
@@ -85,6 +86,9 @@ const MapLayersPanel: React.FC = () => {
   const demographicsColumnSets = useDemographicsColumnSets();
   return (
     <Flex direction="column" px="2">
+      <TabSection id="layers-options" label="Map options">
+        <ToolSettings inWorkflowTab />
+      </TabSection>
       <TabSection id="layers-boundaries" label="Boundaries and areas" helpTip="boundariesAndAreas">
         <OverlaysPanel />
       </TabSection>
@@ -104,9 +108,6 @@ const MapLayersPanel: React.FC = () => {
           />
         </TabSection>
       )}
-      <TabSection id="layers-options" label="Map options">
-        <ToolSettings inWorkflowTab />
-      </TabSection>
     </Flex>
   );
 };
@@ -118,36 +119,40 @@ const StatsPanel: React.FC = () => {
   const mapMode = useMapControlsStore(state => state.mapMode);
   const isCoi = mapMode === MAP_MODES.COI;
   const demographicsColumnSets = useDemographicsColumnSets();
+  // Three sections stack in this tab, so their tables render flat and the
+  // sidebar scrolls them, as in the stacked layout.
   return (
-    <Flex direction="column" px="2">
-      {!isCoi && (
-        <TabSection id="stats-validity" label="Validity check" helpTip="mapValidation">
-          <MapValidation />
+    <FlatRowsContext.Provider value>
+      <Flex direction="column" px="2">
+        {!isCoi && (
+          <TabSection id="stats-validity" label="Validity check" helpTip="mapValidation">
+            <MapValidation />
+          </TabSection>
+        )}
+        <TabSection id="stats-demographics" label="Demographics" helpTip="demographicsStats">
+          <Flex direction="column" gap="2">
+            <CoalitionExpander
+              defaultColumnSet={SUMMARY_TYPES.TOTPOP}
+              displayedColumnSets={[SUMMARY_TYPES.TOTPOP, SUMMARY_TYPES.VAP]}
+            />
+            <SummaryPanel
+              defaultColumnSet={SUMMARY_TYPES.TOTPOP}
+              displayedColumnSets={demographicsColumnSets}
+              sections={['evaluation']}
+            />
+          </Flex>
         </TabSection>
-      )}
-      <TabSection id="stats-demographics" label="Demographics" helpTip="demographicsStats">
-        <Flex direction="column" gap="2">
-          <CoalitionExpander
-            defaultColumnSet={SUMMARY_TYPES.TOTPOP}
-            displayedColumnSets={[SUMMARY_TYPES.TOTPOP, SUMMARY_TYPES.VAP]}
-          />
-          <SummaryPanel
-            defaultColumnSet={SUMMARY_TYPES.TOTPOP}
-            displayedColumnSets={demographicsColumnSets}
-            sections={['evaluation']}
-          />
-        </Flex>
-      </TabSection>
-      {!isCoi && (
-        <TabSection id="stats-elections" label="Elections" helpTip="electionsStats">
-          <SummaryPanel
-            defaultColumnSet={SUMMARY_TYPES.VOTERHISTORY}
-            displayedColumnSets={[SUMMARY_TYPES.VOTERHISTORY]}
-            sections={['evaluation']}
-          />
-        </TabSection>
-      )}
-    </Flex>
+        {!isCoi && (
+          <TabSection id="stats-elections" label="Elections" helpTip="electionsStats">
+            <SummaryPanel
+              defaultColumnSet={SUMMARY_TYPES.VOTERHISTORY}
+              displayedColumnSets={[SUMMARY_TYPES.VOTERHISTORY]}
+              sections={['evaluation']}
+            />
+          </TabSection>
+        )}
+      </Flex>
+    </FlatRowsContext.Provider>
   );
 };
 
@@ -196,6 +201,7 @@ export const WorkflowTabs: React.FC<{layoutToggle: React.ReactNode}> = ({layoutT
           // Sticky so long panels (the Stats tables) can't scroll the strip
           // out of reach.
           className="sticky top-0 z-10 border-b border-gray-200 py-2 bg-white overflow-x-auto"
+          data-sidebar-strip
         >
           {/* flex-1 spacers center the tabs while pinning the toggle right —
               the same spot it holds in the stacked header row. */}
@@ -241,6 +247,7 @@ export const WorkflowTabs: React.FC<{layoutToggle: React.ReactNode}> = ({layoutT
           <Flex
             justify="end"
             className="sticky top-0 z-10 border-b border-gray-200 py-2 pr-1 bg-white"
+            data-sidebar-strip
           >
             {layoutToggle}
           </Flex>

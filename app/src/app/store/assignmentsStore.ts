@@ -5,7 +5,7 @@ import {NullableZone, Zone, GDBPath} from '@constants/map/zone';
 import GeometryWorker from '../utils/GeometryWorker';
 import {demographyService} from '../utils/demography/demographyService';
 import {idb} from '../utils/idb/idb';
-import {useMapStore} from './mapStore';
+import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useDemographyStore} from './demography/demographyStore';
 import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
 import {ConflictContext} from '@constants/document/sync';
@@ -48,6 +48,13 @@ type SaveOptions = {
   silent?: boolean;
   /** A background save; stays quiet once the user has dismissed the repair modal. */
   autosave?: boolean;
+  /** Takes no map lock, so input isn't blocked while it runs: the tuning view's
+   * autosaves, which come every few seconds and would swallow the start of a
+   * stroke. Safe because the map stays editable through any save: what it sends
+   * is copied, an edit landing meanwhile leaves the map dirty for the next save
+   * (putUpdateAssignmentsAndVerify), and a stroke in progress at the end
+   * isn't touched. It also leaves alone a lock someone else holds (a break). */
+  unlocked?: boolean;
 };
 
 export interface AssignmentsStore {
@@ -83,6 +90,16 @@ export interface AssignmentsStore {
   ) => void;
 
   clientLastUpdated: string;
+  /** The plan the server's contiguity verdicts for `updatedAt` are about: what
+   * the last verified save sent, or a load with no local edits. The tuning view
+   * diffs it with the current plan to tell which verdicts are stale. Not in the
+   * undo history, which can't change what the server has. */
+  checkedPlan: {
+    documentId: string;
+    updatedAt: string;
+    zoneAssignments: Map<string, NullableZone>;
+    childToParent: Map<string, string>;
+  } | null;
   /** Internal snapshot used to collapse shatter + first child paint into a single undo step */
   pendingShatterUndoState: AssignmentsTemporalSnapshot | null;
   setClientLastUpdated: (updated_at: string) => void;
@@ -150,7 +167,13 @@ export interface AssignmentsStore {
         childToParent: AssignmentsStore['childToParent'];
       }
     | undefined;
-  removeAssignmentsForZonesAbove: (maxZone: number) => void;
+  /** Remove every assignment above `maxZone`, after moving each unit in a key
+   * zone of `renumber` (a permutation) to its mapped zone. */
+  removeAssignmentsForZonesAbove: (
+    maxZone: number,
+    renumber?: ReadonlyMap<number, number>,
+    timestamp?: string
+  ) => void;
   /** Applies the user's repair choices for the check's issues (see utils/map/assignmentIntegrity). */
   applyAssignmentRepair: (
     seen: AssignmentIssues,
@@ -248,7 +271,7 @@ const resolveUseLocal = async (
         'Failed to post local assignments when resolving conflict.'
       );
     }
-    store.setClientLastUpdated(response.response.updated_at);
+    !response.response.superseded && store.setClientLastUpdated(response.response.updated_at);
   } finally {
     setMapLock(null);
   }
@@ -326,9 +349,21 @@ const resolveFork = async ({
       zone: c.zone,
       text: c.text,
     }));
+    // The copy is of the server's version, so also carry over the local district
+    // count, colors, labels and panel order, like the comments above. The count
+    // first: the local labels and assignments only fit the local count.
+    const {localDocument} = syncConflictInfo;
     const newDocWithLocalComments = {
       ...createMapDocumentResponse.response,
+      num_districts:
+        localDocument.num_districts ?? createMapDocumentResponse.response.num_districts,
       document_comments: localComments,
+      color_scheme: localDocument.color_scheme ?? createMapDocumentResponse.response.color_scheme,
+      map_metadata: {
+        ...createMapDocumentResponse.response.map_metadata,
+        zone_aliases: localDocument.map_metadata?.zone_aliases ?? {},
+        zone_order: localDocument.map_metadata?.zone_order ?? [],
+      },
     };
     setMapDocument(newDocWithLocalComments);
     const data = await loadLocalAssignments(syncConflictInfo.localDocument.document_id);
@@ -349,7 +384,7 @@ const resolveFork = async ({
       updated_at: response.response.updated_at,
     };
     setMapDocument(updatedDocument);
-    store.setClientLastUpdated(response.response.updated_at);
+    !response.response.superseded && store.setClientLastUpdated(response.response.updated_at);
     store.ingestFromDocument(data, updatedDocument);
     if (onNavigate) {
       onNavigate(createMapDocumentResponse.response);
@@ -376,6 +411,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
   parentToChild: new Map<string, Set<string>>(),
   childToParent: new Map<string, string>(),
   clientLastUpdated: '',
+  checkedPlan: null,
   pendingShatterUndoState: null,
   setClientLastUpdated: (updated_at: string) => {
     set({
@@ -403,6 +439,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
   mutateZoneAssignments: (mapRef, features, zone) => {
     const {accumulatedAssignments, zonesLastUpdated, shatterIds} = get();
     const {setPaintedChanges} = useChartStore.getState();
+    const childLayer = useMapStore.getState().mapDocument?.child_layer;
     // We can access the inner state of the map in a more ergonomic way than the convenience method `getFeatureState`
     // the inner state here gives us access to { [sourceLayer]: { [id]: { ...stateProperties }}}
     // So, we get things like `zone` and `locked` and `broken` etc without needing to check a bunch of different places
@@ -425,9 +462,13 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       const prevAssignment = stateChanges?.zone || state?.zone || false;
       // Never zone a shattered parent: its blocks carry the zone, and its own assignment
       // breaks the population join. Backstop for paint functions that miss the filter.
+      // Nor a block of a whole unit, for the same reason: paint sources still hold a
+      // just-healed unit's blocks (the rendered block layer until its filter reloads,
+      // the county brush's cached blocks), and saving one next to its unit duplicates it.
       const shouldSkip =
         accumulatedAssignments.has(id) ||
         shatterIds.parents.has(id) ||
+        (sourceLayer === childLayer && !shatterIds.children.has(id)) ||
         state?.['locked'] ||
         prevAssignment === zone ||
         false;
@@ -487,6 +528,18 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       parentToChild: new Map(data.parentToChild),
       childToParent: new Map(data.childToParent),
       clientLastUpdated: nextClientLastUpdated,
+      // The server's plan for that version only when it comes with its document
+      // and nothing local: the other callers ingest this browser's copy.
+      checkedPlan:
+        mapDocument && !hasLocalEdits
+          ? {
+              documentId: mapDocument.document_id,
+              updatedAt: baselineUpdatedAt,
+              // Copies: a heal edits the store's maps in place.
+              zoneAssignments: new Map(data.zoneAssignments),
+              childToParent: new Map(data.childToParent),
+            }
+          : null,
       pendingShatterUndoState: null,
     });
     if (mapDocument) {
@@ -515,8 +568,14 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
     const state = get();
     const mapStoreState = useMapStore.getState();
     const parentIds = _parentIds ?? state.shatterIds.parents;
-    const shatterIds = _shatterIds ?? state.shatterIds;
-    const zoneAssignments = _zoneAssignments ?? state.zoneAssignments;
+    // Work on copies of the store's collections: the render subscribers and undo
+    // history hold the current ones as their "previous" state, and renderShatter
+    // only clears a healed parent's highlight if its previous parents still list it.
+    const shatterIds = _shatterIds ?? {
+      parents: new Set(state.shatterIds.parents),
+      children: new Set(state.shatterIds.children),
+    };
+    const zoneAssignments = _zoneAssignments ?? new Map(state.zoneAssignments);
     const parentToChild = _parentToChild ?? new Map(state.parentToChild);
     const childToParent = _childToParent ?? new Map(state.childToParent);
     const mapRef = _mapRef ?? mapStoreState.getMapRef();
@@ -702,6 +761,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       },
       parentToChild: new Map<string, Set<string>>(),
       childToParent: new Map<string, string>(),
+      checkedPlan: null,
       pendingShatterUndoState: null,
     });
   },
@@ -713,14 +773,20 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       childToParent: currChildToParent,
       zoneAssignments: currZoneAssignments,
       clientLastUpdated,
+      pendingShatterUndoState,
     } = get();
-    const preShatterSnapshot = cloneTemporalSnapshot({
-      shatterIds: currShatterIds,
-      parentToChild: currParentToChild,
-      childToParent: currChildToParent,
-      zoneAssignments: currZoneAssignments,
-      clientLastUpdated,
-    });
+    // A break whose snapshot is still pending (no edit recorded since) keeps
+    // it: breaking one unit and then another before painting is one undo step
+    // back to before the first, rather than leaving the first unit broken.
+    const preShatterSnapshot =
+      pendingShatterUndoState ??
+      cloneTemporalSnapshot({
+        shatterIds: currShatterIds,
+        parentToChild: currParentToChild,
+        childToParent: currChildToParent,
+        zoneAssignments: currZoneAssignments,
+        clientLastUpdated,
+      });
 
     // Ensure both maps are provided or build from each other
     const _parentToChild =
@@ -837,20 +903,32 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
     return {applied: true};
   },
 
-  removeAssignmentsForZonesAbove: maxZone => {
-    const {zoneAssignments, zonesLastUpdated} = get();
+  removeAssignmentsForZonesAbove: (
+    maxZone,
+    renumber = new Map(),
+    timestamp = new Date().toISOString()
+  ) => {
+    const {zoneAssignments, zonesLastUpdated, shatterIds} = get();
     const {mapDocument, getMapRef} = useMapStore.getState();
     const mapRef = getMapRef();
 
     const updatedAssignments = new Map(zoneAssignments);
     const updatedZonesLastUpdated = new Map(zonesLastUpdated);
-    const timestamp = new Date().toISOString();
     const removedGeoids: Array<{id: string; sourceLayer: string}> = [];
 
-    // Remove assignments for zones above maxZone
-    updatedAssignments.forEach((zone, geoid) => {
+    // Renumber, then remove assignments for zones above maxZone. The map
+    // recolors renumbered units from the zoneAssignments subscription.
+    updatedAssignments.forEach((assigned, geoid) => {
+      const zone = assigned === null ? null : (renumber.get(assigned) ?? assigned);
+      if (assigned !== null && zone !== null && zone !== assigned) {
+        updatedAssignments.set(geoid, zone);
+        updatedZonesLastUpdated.set(assigned, timestamp).set(zone, timestamp);
+      }
       if (zone !== null && zone > maxZone) {
-        updatedAssignments.delete(geoid);
+        // A block of a broken-up unit keeps its entry, unassigned: the server
+        // refuses a unit saved with only some of its blocks.
+        if (shatterIds.children.has(geoid)) updatedAssignments.set(geoid, null);
+        else updatedAssignments.delete(geoid);
         updatedZonesLastUpdated.set(zone, timestamp);
 
         // Track geoids to clear on map
@@ -892,7 +970,8 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
 
   // One save at a time across stores; see serializeMapSaves.
   handlePutAssignments: serializeMapSaves(async (overwrite = false, opts: SaveOptions = {}) => {
-    const {silent = false, autosave = false} = opts;
+    const {silent = false, autosave = false, unlocked = false} = opts;
+    healBlockViewParentsBeforeSave();
     // Flush any pending IDB updates before explicit save
     await idb.flushPendingUpdate();
     if (!(await checkAssignments(autosave ? 'autosave' : 'save'))) {
@@ -902,6 +981,8 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
 
     const {mapDocument, setMapLock, setNotification, setShowSaveConflictModal, updated} =
       useMapStore.getState();
+    // Read with mapDocument: any edit after this point supersedes this save.
+    const clientLastUpdatedAtStart = get().clientLastUpdated;
     if (!mapDocument?.document_id || !mapDocument.updated_at) {
       setNotification({
         message: 'Unable to save: no map document loaded.',
@@ -935,7 +1016,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
     const hasPendingChanges =
       Object.values(updated).some(Boolean) ||
       (get().clientLastUpdated !== '' && get().clientLastUpdated !== mapDocument.updated_at);
-    setMapLock({isLocked: true, reason: 'Saving plan', silent});
+    if (!unlocked) setMapLock({isLocked: true, reason: 'Saving plan', silent});
 
     try {
       // Use mapStore.mapDocument (has latest comments from in-memory edits) merged with
@@ -956,6 +1037,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
         shatterIds,
         childToParent,
         overwrite,
+        clientLastUpdatedAtStart,
       });
 
       if (
@@ -975,6 +1057,9 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
           importance: 2,
           type: 'error',
         });
+        // The server refused the plan. The local pass before the save can't see a
+        // broken-up unit with blocks missing; the full check can, and offers the repair.
+        if (assignmentsPostResponse.status === 422) void checkAssignments('rejected');
         return {
           ok: false,
           error: {
@@ -983,7 +1068,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
         };
       } else if (assignmentsPostResponse.ok) {
         setShowSaveConflictModal(false);
-        if (hasPendingChanges && !silent) {
+        if (hasPendingChanges && !silent && !assignmentsPostResponse.response.superseded) {
           setNotification({message: 'Map saved', importance: 2, type: 'success'});
           return {
             ok: true,
@@ -996,7 +1081,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
         };
       }
     } finally {
-      setMapLock(null);
+      if (!unlocked) setMapLock(null);
     }
     setNotification({
       message: 'Saving this map failed. Please try again in a moment.',

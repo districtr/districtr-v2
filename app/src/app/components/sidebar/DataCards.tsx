@@ -42,6 +42,7 @@ export const DataCards: React.FC = () => {
             justify="end"
             gap="3"
             className="sticky top-0 z-10 border-b border-gray-200 py-2 pr-1 bg-white"
+            data-sidebar-strip
           >
             <VisualSettingsPopover />
             {layoutToggle}

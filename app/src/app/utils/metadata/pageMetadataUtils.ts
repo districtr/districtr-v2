@@ -23,6 +23,9 @@ export type MetadataProps = {
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
+const mapTitle = (doc: DocumentObject | null) =>
+  [doc?.map_metadata?.name || 'Districtr Map', doc?.map_module].filter(Boolean).join(' | ');
+
 export async function generateMapPageMetadata({
   params,
   searchParams,
@@ -35,14 +38,15 @@ export async function generateMapPageMetadata({
   const isPasswordLink = isUUID(id) || !!expandUUID(first(search?.private_edit_id) ?? '');
 
   if (isPasswordLink) {
-    // Never advertise map details on a link that grants edit access
+    // Lead with the map title like any card; the edit-access warning is the
+    // description. Anyone who sees the unfurl already holds the link.
     const doc = await fetch(`${API_URL}/api/document/${id}`, {next: {revalidate: 300}})
       .then(res => (res.ok ? (res.json() as Promise<NonNullable<DocumentObject>>) : null))
       .catch(() => null);
     const shareUrl = publicShareUrl(doc);
-    const title = '🔒 This link grants edit access';
+    const title = mapTitle(doc);
     const description =
-      'Share this link with care: anyone who has it can edit the map. ' +
+      '🔒 Edit link: anyone who has it can edit this map. ' +
       (shareUrl
         ? `To share publicly, use ${shareUrl} instead.`
         : 'Only send it to people you trust.');
@@ -72,9 +76,7 @@ export async function generateMapPageMetadata({
     return {};
   }
 
-  const title = [mapDocument.map_metadata?.name || 'Districtr Map', mapDocument.map_module]
-    .filter(Boolean)
-    .join(' | ');
+  const title = mapTitle(mapDocument);
   const details = mapDocument.num_districts ? `${mapDocument.num_districts} districts` : null;
   const description =
     [mapDocument.map_metadata?.description, details].filter(Boolean).join(' — ') ||

@@ -1,13 +1,12 @@
 'use client';
-import React from 'react';
+import type React from 'react';
 import {Box, Flex} from '@radix-ui/themes';
 import {styled} from '@stitches/react';
-import {selectShownTool, useMapControlsStore} from '@store/mapControlsStore';
+import {useMapControlsStore} from '@store/mapControlsStore';
 import {BrushSizeSelector} from '@components/Toolbar/ToolControls/BrushSizeSelector';
 import {PaintByControl} from '@components/Toolbar/ToolControls/PaintByControls';
 import {ZonePicker} from '@components/Toolbar/ZonePicker';
 import {KeyOptionToggles} from '@components/Toolbar/ToolControls/KeyOptionToggles';
-import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {overlayIdOf} from '@constants/map/paintBy';
 import {MAP_MODES} from '@constants/map/mode';
 
@@ -49,39 +48,28 @@ const disabledSectionStyle = (disabled: boolean): React.CSSProperties =>
 
 /** The one layout every paint-adjacent tool (pan, paint, erase, break) shares:
  * a Paint by / brush-size row on top, then a district/zone picker beside a
- * fixed column of map-display toggles. Which pieces are interactive varies
- * by tool — the structure never does, so nothing mounts or unmounts as the
- * active tool changes. Inspector and Mask keep their own layouts
- * (InspectorControls, MaskControls). */
+ * fixed column of map-display toggles. The controls stay live under every
+ * tool, so the brush can be set up before it's picked; nothing mounts,
+ * unmounts or greys out as the active tool changes. Inspector and Mask keep
+ * their own layouts (InspectorControls, MaskControls). */
 export const ToolControlsScaffold = () => {
-  // Paint by blocks before a unit is broken: the internal break tool is picking
-  // a unit for Paint or Erase (blockPaintTool), so the controls follow that.
-  const activeTool = useMapControlsStore(selectShownTool);
-  const pickingUnit = useMapControlsStore(state => state.activeTool === ACTIVE_TOOLS.SHATTER);
   const mapMode = useMapControlsStore(state => state.mapMode);
-
-  // Picking a unit is a single click, so the brush size doesn't apply yet; the
-  // zone can still be set before the first stroke inside it.
-  // Painting a whole overlay area is a click on it, also with no brush size.
+  // Painting a whole overlay area is a click on it, so the brush size doesn't apply.
   const paintingByArea = useMapControlsStore(state => !!overlayIdOf(state.mapOptions.paintBy));
-  const sliderDisabled = activeTool === ACTIVE_TOOLS.PAN || pickingUnit || paintingByArea;
-  const zonePickerDisabled =
-    activeTool === ACTIVE_TOOLS.PAN ||
-    (activeTool === ACTIVE_TOOLS.ERASER && mapMode === MAP_MODES.DISTRICTS);
   const Grid = mapMode === MAP_MODES.COI ? CoiTwoColumnGrid : TwoColumnGrid;
 
   return (
     <Flex direction="column" gapY="4" width="100%">
       <Flex direction="row" gapX="4" gapY="2" wrap="wrap" align="start">
         <PaintByControl />
-        <Box className="flex-grow" style={{flexGrow: 1, ...disabledSectionStyle(sliderDisabled)}}>
+        <Box className="flex-grow" style={{flexGrow: 1, ...disabledSectionStyle(paintingByArea)}}>
           <BrushSizeSelector />
         </Box>
       </Flex>
 
       <Grid>
-        <Box style={disabledSectionStyle(zonePickerDisabled)}>
-          <ZonePicker disabled={zonePickerDisabled} />
+        <Box>
+          <ZonePicker />
         </Box>
         <KeyOptionToggles />
       </Grid>

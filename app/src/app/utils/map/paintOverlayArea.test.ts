@@ -5,6 +5,7 @@ import {useMapStore} from '@/app/store/mapStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useAssignmentsStore} from '@/app/store/assignmentsStore';
 import {useTooltipStore} from '@/app/store/tooltipStore';
+import {useToolbarStore} from '@/app/store/toolbarStore';
 import {inspectOverlayArea, pickRows} from './inspectOverlayArea';
 import {demographyService} from '@utils/demography/demographyService';
 import {table} from 'arquero';
@@ -147,6 +148,8 @@ beforeEach(() => {
       return [];
     },
   } as any);
+  // Paint by overlay area is a Super Draw option, and locks apply only there.
+  useToolbarStore.setState({superDraw: true});
   useMapControlsStore.getState().setMapOptions({paintBy: 'overlay:sd', lockPaintedAreas: [3]});
   useAssignmentsStore.setState({
     zoneAssignments: new Map([['p:locked', 3]]),
@@ -159,6 +162,7 @@ afterEach(() => {
   useMapStore.setState(initialMap);
   useMapControlsStore.setState(initialControls);
   useAssignmentsStore.setState(initialAssignments);
+  useToolbarStore.setState({superDraw: false});
 });
 
 test('a click paints inside units whole and edge units by block center, then heals', async () => {

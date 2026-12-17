@@ -16,6 +16,8 @@ import {getFeatureUnderCursor} from '@utils/map/getFeatureUnderCursor';
 import {paintFunctionFor} from '@utils/map/paintBy';
 import {shallow} from 'zustand/shallow';
 import {ACCESS_STATES} from '@constants/document/state';
+import {idb} from '@utils/idb/idb';
+import {useToolbarStore} from './toolbarStore';
 import {exposeStoreToWindow as _exposeControlsStore} from './exposeToWindow';
 
 type SidebarPanel =
@@ -65,6 +67,8 @@ export interface MapControlsStore {
   /** Re-apply the Paint by blocks rule to the current tool: back to picking a
    * unit after leaving block view, or out of it after leaving Blocks. */
   syncBlockPicking: () => void;
+  /** Picking a district to paint (a panel row, a number key) switches to the brush. */
+  startPainting: () => void;
   brushSize: number;
   setBrushSize: (size: number) => void;
   /** Derived from activeTool + mapOptions.paintBy (subscription below). */
@@ -73,13 +77,30 @@ export interface MapControlsStore {
   setMapOptions: (options: Partial<MapControlsStore['mapOptions']>) => void;
   setStateFp: (stateFp: string) => void;
   hoveredCountyGeoid: string | null;
-  setHoveredCountyGeoid: (geoid: string | null) => void;
+  /** Districts that hold part of the hovered county; their labels stay at full strength. */
+  hoveredCountyZones: number[];
+  setHoveredCountyGeoid: (geoid: string | null, zones?: number[]) => void;
   setLockedZones: (zones: Array<NullableZone>) => void;
+  /** Move the selection off a locked district (Super Draw only), since the brush
+   * paints nothing there. Used where saved locks start applying again. */
+  selectUnlockedZone: () => void;
   toggleLockAllAreas: () => void;
   spatialUnit: SpatialUnit;
   setSpatialUnit: (unit: SpatialUnit) => void;
   sidebarPanels: SidebarPanel[];
   setSidebarPanels: (panels: SidebarPanel[]) => void;
+  /** Districts the user focused in Super Draw's population meters. Focusing
+   * only marks them; the sidebar's district tables narrow to those rows once
+   * the user turns on showFocusedOnly (see useFocusFilter). Cleared when a map
+   * loads. */
+  focusedZones: Zone[];
+  toggleFocusedZone: (zone: Zone) => void;
+  clearFocusedZones: () => void;
+  /** "Show focused districts", shared by every district table so it survives
+   * tab switches. Off by default: focusing districts never filters on its own.
+   * Turns off when the last focus is removed. */
+  showFocusedOnly: boolean;
+  setShowFocusedOnly: (showFocusedOnly: boolean) => void;
   /** Workflow-tab sections a user collapsed (sections default open, so absent
    * = open). Lives here rather than in TabSection state because tab content
    * unmounts on switch. */
@@ -116,7 +137,6 @@ export const DEFAULT_MAP_OPTIONS: MapOptions & DistrictrMapOptions = {
   showPaintedDistricts: true,
   showZoneNumbers: true,
   showPopulationTooltip: false,
-  showBlockPopulationNumbers: false,
   showPopulationNumbers: false,
   demographicDisplayMode: undefined,
   overlayOpacity: OVERLAY_OPACITY,
@@ -174,6 +194,11 @@ export const useMapControlsStore = create<MapControlsStore>()(
       );
     },
     syncBlockPicking: () => get().setActiveTool(selectShownTool(get())),
+    startPainting: () => {
+      // Edit tools are off while painted districts are hidden (see setMapOptions).
+      if (get().mapOptions.showPaintedDistricts === false) return;
+      get().setActiveTool(ACTIVE_TOOLS.BRUSH);
+    },
     brushSize: 1,
     setBrushSize: brushSize => set({brushSize}),
     paintFunction: getFeaturesInBbox,
@@ -187,7 +212,9 @@ export const useMapControlsStore = create<MapControlsStore>()(
       set(dropEditTool ? {mapOptions, activeTool: ACTIVE_TOOLS.PAN} : {mapOptions});
     },
     hoveredCountyGeoid: null,
-    setHoveredCountyGeoid: geoid => set({hoveredCountyGeoid: geoid}),
+    hoveredCountyZones: [],
+    setHoveredCountyGeoid: (geoid, zones = []) =>
+      set({hoveredCountyGeoid: geoid, hoveredCountyZones: geoid === null ? [] : zones}),
     setStateFp: stateFp => {
       const mapOptions = get().mapOptions;
       const stateFipsSet = mapOptions.stateFipsSet;
@@ -202,13 +229,34 @@ export const useMapControlsStore = create<MapControlsStore>()(
         set({mapOptions: {...mapOptions, stateFipsSet: newSet}});
       }
     },
-    setLockedZones: zones =>
+    setLockedZones: zones => {
       set({
         mapOptions: {
           ...get().mapOptions,
           lockPaintedAreas: zones,
         },
-      }),
+      });
+      // Remembered per document so locks survive a reload (restored in setMapDocument).
+      const mapDocument = useMapStore.getState().mapDocument;
+      if (mapDocument?.access === ACCESS_STATES.EDIT && mapDocument.document_id) {
+        idb.setZoneLocks(mapDocument.document_id, zones);
+      }
+    },
+    selectUnlockedZone: () => {
+      const {mapMode, mapOptions, selectedZone, setSelectedZone} = get();
+      const locked = mapOptions.lockPaintedAreas;
+      if (!useToolbarStore.getState().superDraw || !locked.includes(selectedZone)) return;
+      const mapStore = useMapStore.getState();
+      const zones =
+        mapMode === MAP_MODES.COI
+          ? mapStore.communities.map(community => community.id)
+          : Array.from(
+              {length: mapStore.mapDocument?.num_districts ?? FALLBACK_NUM_DISTRICTS},
+              (_, i) => i + 1
+            );
+      const unlocked = zones.find(zone => !locked.includes(zone));
+      if (unlocked !== undefined) setSelectedZone(unlocked);
+    },
     toggleLockAllAreas: () => {
       const {mapMode, mapOptions} = get();
       const mapStore = useMapStore.getState();
@@ -227,17 +275,23 @@ export const useMapControlsStore = create<MapControlsStore>()(
         );
       }
 
-      set({
-        mapOptions: {
-          ...mapOptions,
-          lockPaintedAreas: nextLockPaintedAreas,
-        },
-      });
+      get().setLockedZones(nextLockPaintedAreas);
     },
     spatialUnit: 'tract',
     setSpatialUnit: spatialUnit => set({spatialUnit}),
     sidebarPanels: ['population'],
     setSidebarPanels: sidebarPanels => set({sidebarPanels}),
+    focusedZones: [],
+    toggleFocusedZone: zone =>
+      set(state => {
+        const focusedZones = state.focusedZones.includes(zone)
+          ? state.focusedZones.filter(z => z !== zone)
+          : [...state.focusedZones, zone];
+        return {focusedZones, showFocusedOnly: focusedZones.length > 0 && state.showFocusedOnly};
+      }),
+    clearFocusedZones: () => set({focusedZones: [], showFocusedOnly: false}),
+    showFocusedOnly: false,
+    setShowFocusedOnly: showFocusedOnly => set({showFocusedOnly}),
     collapsedTabSections: [],
     openTabSection: id =>
       set(state => ({collapsedTabSections: state.collapsedTabSections.filter(k => k !== id)})),
@@ -261,5 +315,13 @@ useMapControlsStore.subscribe(
     }),
   {equalityFn: shallow}
 );
+
+/** Whether the map on screen carries per-unit data. The district View map
+ * draws the server's whole-district shapes, so the options that need units
+ * (population numbers, the two highlights, sized circles) are left out there.
+ * Community maps keep their units when read-only. Map options reset on every
+ * switch between Draw and View, so an option left out is also off. */
+export const mapHasUnitData = (state: MapControlsStore): boolean =>
+  state.isEditing || state.mapMode === MAP_MODES.COI;
 
 _exposeControlsStore('mapControlsStore', useMapControlsStore);

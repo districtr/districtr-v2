@@ -7,9 +7,9 @@ import {InspectorControls} from '@components/Toolbar/ToolControls/InspectorContr
 import {MaskControls} from '@components/Toolbar/ToolControls/MaskControls';
 
 // Every paint-adjacent tool (pan, paint, erase, break) mounts the same
-// ToolControlsScaffold regardless of which is active — the scaffold itself
-// decides what's interactive per tool. Inspector and Mask are the exceptions,
-// each on its own layout (InspectorControls, MaskControls).
+// ToolControlsScaffold regardless of which is active, with its controls live
+// under each. Inspector and Mask are the exceptions, each on its own layout
+// (InspectorControls, MaskControls).
 const ToolControlsConfig: Record<Partial<ActiveTool>, {Component?: () => React.JSX.Element}> = {
   pan: {Component: ToolControlsScaffold},
   // Unreachable as activeTool (they fire onClick instead), listed for the type.

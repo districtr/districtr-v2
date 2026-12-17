@@ -53,10 +53,10 @@ test('leaving Blocks returns the picking tool to the one it stood in for', () =>
   expect(controls().activeTool).toBe('eraser');
 });
 
-test('Counties releases a mask; an overlay area shows only its layer', () => {
+test('Counties keeps a mask; an overlay area shows only its layer', () => {
   useOverlayStore.setState({paintConstraint: {overlayId: 'sd', featureId: 'f', features: []}});
   setPaintBy('counties');
-  expect(useOverlayStore.getState().paintConstraint).toBeNull();
+  expect(useOverlayStore.getState().paintConstraint?.overlayId).toBe('sd');
   expect(controls().paintFunction).toBe(getFeaturesIntersectingCounties);
 
   useOverlayStore.getState().enableOverlay('Metro areas');

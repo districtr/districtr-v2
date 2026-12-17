@@ -10,11 +10,12 @@ import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
 import {useQuery} from '@tanstack/react-query';
 import GeometryWorker from '../utils/GeometryWorker';
 
-const updateData = async (
+export const updateData = async (
   layer: string,
   isChild: boolean,
   exposedChildIds: Set<string>,
-  data: MutableRefObject<GeoJSON.FeatureCollection<GeoJSON.Point>>
+  data: MutableRefObject<GeoJSON.FeatureCollection<GeoJSON.Point>>,
+  isStale: () => boolean = () => false
 ) => {
   if (!layer) {
     data.current = EMPTY_FT_COLLECTION;
@@ -38,6 +39,9 @@ const updateData = async (
     filterIds: isChild ? exposedChildIds : undefined,
     source: BLOCK_SOURCE_ID,
   });
+  // The broken set changed while this was in flight (e.g. the unit healed): a later
+  // call already set the data, so a late result would draw stale block points.
+  if (isStale()) return null;
   data.current = result;
 
   if (GeometryWorker) {
@@ -62,11 +66,14 @@ export const usePointData = (isChild?: boolean) => {
   const exposedChildIds = mapMode === MAP_MODES.COI ? coiChildIds : districtChildIds;
   const layer = isChild ? mapDocument?.child_layer : mapDocument?.parent_layer;
   useEffect(() => {
-    if (layer) {
-      updateData(layer, Boolean(isChild), exposedChildIds, data).then(hash => {
-        setDataHash(hash);
-      });
-    }
+    if (!layer) return;
+    let stale = false;
+    updateData(layer, Boolean(isChild), exposedChildIds, data, () => stale).then(hash => {
+      if (hash) setDataHash(hash);
+    });
+    return () => {
+      stale = true;
+    };
   }, [layer, isChild, isChild ? JSON.stringify(Array.from(exposedChildIds)) : undefined]);
   return data;
 };

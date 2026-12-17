@@ -49,6 +49,9 @@ type AssignedUnitsResult = {
 type PopulationDeviationResult = {
   most_populous_district: number;
   least_populous_district: number;
+  /** People above (+) or below (−) ideal size; absent from a backend that predates them. */
+  most_populous_deviation?: number;
+  least_populous_deviation?: number;
   top_to_bottom_deviation: number;
   maximal_absolute_deviation: number;
 };

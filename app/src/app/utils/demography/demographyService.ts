@@ -179,7 +179,8 @@ class DemographyService {
   } = {};
 
   /**
-   * Universe-wide totals (full geography rollup) for COI mode comparison.
+   * Universe-wide totals (full geography rollup): COI mode comparison and the
+   * elections table's Overall row.
    */
   universeTotals: SummaryRecord | null = null;
 
@@ -439,6 +440,18 @@ class DemographyService {
       if (!toGeoid(paths[i]).startsWith(firstCountyFips)) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether every loaded unit id starts with a 5-digit state+county FIPS
+   * (after any `<type>:` prefix). County brush matches units by that prefix,
+   * so on a map whose ids are names (Navajo Nation's chapters: `ALAMO`) it
+   * finds nothing to paint.
+   */
+  hasCountyCodedIds(): boolean {
+    if (!this.table) return false;
+    const paths = this.table.array(this.id_col) as string[];
+    return paths.every(path => /^\d{5}/.test(path.slice(path.indexOf(':') + 1)));
   }
 
   /**

@@ -78,7 +78,7 @@ test.describe('Paint by blocks (breaking units)', () => {
     await expect(mapCanvas).toBeVisible();
   });
 
-  test('Paint by Blocks: clicking another unit breaks it; Escape steps back out', async ({
+  test('Paint by Blocks: clicking another unit moves there; Escape steps back out and heals', async ({
     page,
   }) => {
     test.setTimeout(120000);
@@ -88,6 +88,33 @@ test.describe('Paint by blocks (breaking units)', () => {
       page.evaluate(
         () => (window as any).__ZUSTAND_STORES__.mapStore.getState().focusFeatures[0]?.id
       );
+    const isBroken = (id: string) =>
+      page.evaluate(
+        id =>
+          (window as any).__ZUSTAND_STORES__.assignmentsStore.getState().shatterIds.parents.has(id),
+        id
+      );
+    // A screen point on an unbroken unit outside the captured blocks.
+    const findOutside = () =>
+      page.evaluate(() => {
+        const S = (window as any).__ZUSTAND_STORES__;
+        const map = S.mapStore.getState().getMapRef();
+        const captive = S.mapStore.getState().captiveIds;
+        const parents = S.assignmentsStore.getState().shatterIds.parents;
+        const rect = map.getCanvas().getBoundingClientRect();
+        for (let x = 40; x < rect.width - 40; x += 15) {
+          for (let y = 40; y < rect.height - 40; y += 15) {
+            const inUnit = map
+              .queryRenderedFeatures([x, y], {layers: ['blocks-child-hover']})
+              .some((f: any) => captive.has(String(f.id)));
+            const other = map
+              .queryRenderedFeatures([x, y], {layers: ['blocks-hover']})
+              .some((f: any) => !parents.has(String(f.id)));
+            if (!inUnit && other) return {x: rect.left + x, y: rect.top + y};
+          }
+        }
+        return null;
+      });
 
     await expect(brushTool).toBeEnabled({timeout: 45000});
     // Zoom in so the click lands on a breakable unit.
@@ -105,38 +132,25 @@ test.describe('Paint by blocks (breaking units)', () => {
     expect(await getCurrentTool(page)).toBe('brush');
     const firstId = await focusedId();
 
-    // A screen point on an unbroken unit outside the captured blocks.
-    const outside = await page.evaluate(() => {
-      const S = (window as any).__ZUSTAND_STORES__;
-      const map = S.mapStore.getState().getMapRef();
-      const captive = S.mapStore.getState().captiveIds;
-      const parents = S.assignmentsStore.getState().shatterIds.parents;
-      const rect = map.getCanvas().getBoundingClientRect();
-      for (let x = 40; x < rect.width - 40; x += 15) {
-        for (let y = 40; y < rect.height - 40; y += 15) {
-          const inUnit = map
-            .queryRenderedFeatures([x, y], {layers: ['blocks-child-hover']})
-            .some((f: any) => captive.has(String(f.id)));
-          const other = map
-            .queryRenderedFeatures([x, y], {layers: ['blocks-hover']})
-            .some((f: any) => !parents.has(String(f.id)));
-          if (!inUnit && other) return {x: rect.left + x, y: rect.top + y};
-        }
-      }
-      return null;
-    });
+    const outside = await findOutside();
     expect(outside).not.toBeNull();
 
-    // Clicking another unit breaks it and moves there.
+    // Clicking another unit breaks it and moves there, leaving the first broken.
     await page.mouse.click(outside!.x, outside!.y);
     await expect.poll(focusedId, {timeout: 45000}).not.toBe(firstId);
     await expect.poll(focusedId).toBeTruthy();
     expect(await getCurrentTool(page)).toBe('brush');
+    const secondId = await focusedId();
+    expect(await isBroken(firstId)).toBe(true);
 
-    // Escape exits block view back to picking a unit, then back to painting units.
+    // Escape exits block view back to picking a unit, healing every unit
+    // opened since none was painted; then back to painting units.
     await page.keyboard.press('Escape');
     await expect(pill).toContainText('to break down into blocks');
     expect(await getCurrentTool(page)).toBe('shatter');
+    for (const id of [firstId, secondId]) {
+      expect(await isBroken(id)).toBe(false);
+    }
     await page.keyboard.press('Escape');
     await expect(pill).toBeHidden();
     expect(await getCurrentTool(page)).toBe('brush');

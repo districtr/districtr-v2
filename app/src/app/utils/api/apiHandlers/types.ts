@@ -30,12 +30,22 @@ export interface AssignmentsCreate {
     num_districts?: number | null;
     num_communities?: number | null;
     community_metadata_list?: Community[] | null;
+    zone_aliases?: Record<string, string> | null;
+    zone_order?: number[] | null;
   };
   comments?: DocumentCommentCreate[] | null;
+  /** District maps: also return the saved plan's contiguity. */
+  include_contiguity?: boolean;
 }
 export interface AssignmentsCreateResponse {
   assignments_inserted: number;
   updated_at: string;
+  /** SHA-256 of the stored plan (district maps); see hashAssignments. */
+  assignments_hash?: string;
+  /** Asked for with include_contiguity: each district's number of connected
+   * pieces in the saved plan, as getContiguity returns it. Absent when the
+   * server couldn't count it. */
+  contiguity?: Record<string, number>;
 }
 
 export interface AssignmentsReset {
@@ -52,6 +62,9 @@ export interface DistrictrMap {
   tiles_s3_path: string | null;
   num_districts: number | null;
   map_type: MapType;
+  statefps?: string[] | null;
+  /** "Congressional", "State Senate", "State House" or "Custom", where the map states one. */
+  boundary_type?: string | null;
 }
 
 export interface StatusObject {
@@ -68,6 +81,13 @@ export interface DocumentMetadata {
   description: string | null;
   eventId: string | null;
   draft_status: DraftStatus | null;
+  /** District labels, keyed by district number; a district without one shows
+   * its number. */
+  zone_aliases?: Record<string, string> | null;
+  /** District numbers in population-panel order; absent means 1..N. Legacy:
+   * nothing writes it since reordering renumbers districts (reorderZones clears
+   * it), but older plans still carry one and the panel reads it. */
+  zone_order?: number[] | null;
 }
 
 export interface Community {

@@ -16,7 +16,7 @@ import {useAssignmentsStore} from '@/app/store/assignmentsStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useUnassignedFeatures} from '@/app/hooks/useUnassignedFeatures';
 import {useGuideTarget, type ValidationTab} from '@/app/store/uiHintStore';
-import {getContiguity} from '@utils/api/apiHandlers/getContiguity';
+import {contiguityQueryKey, getContiguity} from '@utils/api/apiHandlers/getContiguity';
 import {formatNumber} from '@utils/numbers';
 import {NUMBER_FORMATS} from '@constants/demography/format';
 import {FALLBACK_NUM_DISTRICTS} from '@constants/document/limits';
@@ -24,6 +24,7 @@ import {MAP_MODES} from '@constants/map/mode';
 import {MAP_TYPES} from '@constants/document/types';
 import {ACCESS_STATES} from '@constants/document/state';
 import {Expander} from '../AnimatedCollapse';
+import {useContiguityOnScreen} from '@/app/hooks/useLiveContiguity';
 
 type CheckStatus = 'pass' | 'fail' | 'unknown';
 
@@ -62,6 +63,9 @@ export const MapValidation = () => {
   });
   const togglePanel = (panel: ValidationTab) =>
     setOpenPanels(prev => ({...prev, [panel]: !prev[panel]}));
+  // An open contiguity check makes contiguity live: saves come sooner and
+  // bring it back (useLiveContiguity).
+  useContiguityOnScreen('check', openPanels.Contiguity);
   const panelGuides = {
     Contiguity: useGuideTarget('validation:Contiguity', openPanels.Contiguity),
     Completeness: useGuideTarget('validation:Completeness', openPanels.Completeness),
@@ -125,7 +129,7 @@ export const MapValidation = () => {
   // the draft-status helper (same key), so no extra requests once either has
   // fetched; keying on updated_at refreshes it per save.
   const {data: contiguityData} = useQuery({
-    queryKey: ['Contiguity', mapDocument?.document_id, mapDocument?.updated_at],
+    queryKey: contiguityQueryKey(mapDocument),
     queryFn: async () => await getContiguity(mapDocument),
     enabled: !!mapDocument,
     staleTime: Infinity,

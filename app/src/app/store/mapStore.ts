@@ -18,10 +18,21 @@ import type {MutableRefObject} from 'react';
 import {QueryObserverResult} from '@tanstack/react-query';
 import {resetZoneColors} from '@utils/map/resetZoneColors';
 import {setZones} from '@utils/map/setZones';
-import bbox from '@turf/bbox';
+import {blockTilesReady, requestBlockTiles} from '@utils/map/blockTiles';
+import {checkIfSameZone} from '@utils/map/checkIfSameZone';
 import {FALLBACK_NUM_COMMUNITIES} from '@/app/constants/document/limits';
+import {
+  aliasesForCount,
+  cleanZoneLabel,
+  uniqueZoneLabel,
+  normalizeZoneOrder,
+  renumberedAliases,
+  renumberingForOrder,
+  swapsToDropLastRows,
+} from '../utils/zoneLabels';
 import {MAP_TYPES} from '@constants/document/types';
 import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
+import {padBbox, queryRenderedGeoIdBounds} from '../utils/map/fitBounds';
 import {createWithDevWrapperAndSubscribe} from './middlewares';
 import GeometryWorker from '../utils/GeometryWorker';
 import {nanoid} from 'nanoid';
@@ -90,6 +101,8 @@ const deduplicateCommentsByZone = (
 };
 
 const MISSING_DESCRIPTION_COMMENT_INDEX = -1;
+// How long a shatter waits for the block tiles before it gives up and says so.
+const BLOCK_TILES_TIMEOUT_MS = 20_000;
 const trimCommentText = (text?: string | null) => (text ?? '').trim();
 
 const syncCommunityDescriptionComment = ({
@@ -165,7 +178,8 @@ const syncCommunityDescriptionComment = ({
  * Boolean loading/rendering trackers that drive the global LoadingOverlay and view
  * transitions. Each is owned by the component that produces it:
  *  - documentLoading: a document fetch is in flight (useDocumentWithSync).
- *  - publicSourceLoaded: the public district source has loaded its data (PublicSource).
+ *  - publicSourceLoaded: the view page's map data has loaded (PublicSource for district
+ *    plans; useDocumentWithSync's assignment ingest for community maps).
  *  - metricsLoaded: the evaluation metrics have loaded (EvalPanel).
  */
 export interface LoadingStates {
@@ -225,6 +239,8 @@ export interface MapStore {
   resetMapState: () => void;
   mapStatus: StatusObject | null;
   setMapStatus: (mapStatus: Partial<StatusObject>) => void;
+  /** Set the district count. Lowering it removes the panel's last rows, with
+   * their assignments. */
   setNumDistricts: (numDistricts: number) => void;
   numCommunities: number;
   communities: Community[];
@@ -245,11 +261,30 @@ export interface MapStore {
   getZoneDescriptionForZone: (zone: number) => DocumentComment | null;
   getZonesWithDescriptions: () => number[];
 
+  // DISTRICT LABELS / PANEL ORDER
+  /** Set (or reset to its number, with a blank name) a district's label. A
+   * label another district already shows gets a _2, _3, … suffix. */
+  setZoneAlias: (zone: number, alias: string) => void;
+  /** Reorder the districts (`order`: current district numbers, first row first)
+   * by renumbering them: row i becomes district i + 1. Assignments, labels,
+   * descriptions, locks and focus move with each district; colors stay with the
+   * rows, so a district takes the color of the row it lands on. */
+  reorderZones: (order: number[]) => void;
+  /** Merge into map_metadata as a local edit: marks the map unsaved, writes
+   * IndexedDB, and saves with the next PUT /api/assignments. */
+  editMapMetadata: (patch: Partial<DocumentMetadata>) => void;
+
   // PUBLIC-VIEW DISTRICT HOVER (evaluation panel stat rows -> map highlight)
-  /** Zone IDs currently focused via useDistrictHover, so PublicDistrictLayers
-   * can reactively dim every other district while one is hovered. */
+  /** Zone IDs currently focused via useDistrictHover, so the map can dim every
+   * other district and its label while one is hovered. */
   hoveredPublicZones: string[];
-  setHoveredPublicZones: (zones: string[]) => void;
+  /** What the focused districts have in common, shown on the map; null for none. */
+  hoveredPublicZonesLabel: string | null;
+  setHoveredPublicZones: (zones: string[], label?: string) => void;
+  // True while an export is saved, built and downloaded, before the browser
+  // receives the file; drives the topbar spinner and the map's progress pill.
+  exportInProgress: boolean;
+  setExportInProgress: (exporting: boolean) => void;
 
   // SHATTERING
   /**
@@ -262,9 +297,17 @@ export interface MapStore {
   captiveIds: Set<string>;
   /**
    * Leave the captive blocks view and return to the default painting mode.
+   * Heals every unit opened since block view was entered whose blocks share one
+   * zone (jumping between units leaves them broken until here).
    * @param {boolean} lock - On exit, optionally lock the features
    */
   exitBlockView: (lock?: boolean) => void;
+  /**
+   * Open the block view of an already-broken unit: its blocks become the
+   * captive IDs, and the map fits to the unit. Shared by a fresh break
+   * (handleShatter) and reopening a unit broken earlier.
+   */
+  enterBlockView: (parentId: string) => Promise<void>;
   /**
    * Handles the business logic of fetching the child edges from the backend,
    * breaking the parent into its children, and then entering a focused work mode
@@ -285,9 +328,10 @@ export interface MapStore {
   handleShatter: (features: Array<Partial<MapGeoJSONFeature>>) => void;
   /** The data half of a break, with no block view: fetch the units' child
    * edges in one call, record the shatter state, and give each block its
-   * parent's assignment. Pauses the undo recorder (the next ingest makes the
-   * break plus its paint one undo step). Returns the edges, or null after
-   * notifying on failure. The caller owns the map lock. */
+   * parent's assignment, once the block tiles are in view. Pauses the undo
+   * recorder (the next ingest makes the break plus its paint one undo step).
+   * Returns the edges, or null after notifying on failure (or silently if the
+   * user left the plan meanwhile). The caller owns the map lock. */
   breakUnits: (
     geoids: string[]
   ) => Promise<Array<{parent_path: string; child_path: string}> | null>;
@@ -326,6 +370,76 @@ export interface MapStore {
   setPassword: (password: string | null | undefined) => void;
 }
 
+// Units opened in the current block view session, healed together on exit (and
+// before each save, for those left behind).
+// Not store state: nothing renders from it.
+const blockViewParents = new Set<string>();
+
+/**
+ * Heals the units this block view session left behind, so a save never stores a unit
+ * still broken with all its blocks in one zone. Leaves the open unit alone (healing it
+ * would close block view under the user); leaving block view heals that one.
+ */
+export const healBlockViewParentsBeforeSave = () => {
+  const openParentId = useMapStore.getState().focusFeatures[0]?.id?.toString();
+  const parentIds = new Set(Array.from(blockViewParents).filter(id => id !== openParentId));
+  if (!parentIds.size) return;
+  const isCoi = useMapControlsStore.getState().mapMode === MAP_MODES.COI;
+  const store = isCoi ? useCoiAssignmentsStore : useAssignmentsStore;
+  // A heal drops staged paint, so mid-stroke this waits for the next save.
+  if (store.getState().accumulatedAssignments.size) return;
+  if (isCoi) {
+    useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities(parentIds);
+  } else {
+    const {pendingShatterUndoState} = useAssignmentsStore.getState();
+    if (!healSameZoneParents(parentIds)) return;
+    // The heal clears the session's pending undo snapshot; keep it so undo still
+    // returns to before the session's first break.
+    useAssignmentsStore.setState({pendingShatterUndoState});
+  }
+  const {parents} = store.getState().shatterIds;
+  parentIds.forEach(id => !parents.has(id) && blockViewParents.delete(id));
+};
+
+// The district heal writes a new timestamp even when nothing heals, so pass it only
+// units that will. Returns whether any did.
+const healSameZoneParents = (parentIds: Iterable<string>) => {
+  const {zoneAssignments, parentToChild} = useAssignmentsStore.getState();
+  const healable = new Set(
+    Array.from(parentIds).filter(id => {
+      const children = parentToChild.get(id);
+      return !!children?.size && checkIfSameZone(children, zoneAssignments).shouldHeal;
+    })
+  );
+  if (!healable.size) return false;
+  useAssignmentsStore
+    .getState()
+    .healParentsIfAllChildrenInSameZone({_parentIds: healable}, 'state');
+  return true;
+};
+
+/**
+ * Undo/redo restores assignments but not block view, and can land where it no longer
+ * fits: the open unit's break undone (block view would trap paint on blocks that are
+ * gone), or, outside block view, a unit a session left broken with all its blocks in one
+ * zone. Leaves block view for the first and heals the second. Heals record no undo step,
+ * so redo still works.
+ */
+export const syncBlockViewAfterUndoRedo = () => {
+  const {focusFeatures, exitBlockView} = useMapStore.getState();
+  const openParentId = focusFeatures[0]?.id?.toString();
+  const isCoi = useMapControlsStore.getState().mapMode === MAP_MODES.COI;
+  const store = isCoi ? useCoiAssignmentsStore : useAssignmentsStore;
+  const {parents} = store.getState().shatterIds;
+  if (openParentId) {
+    if (!parents.has(openParentId)) exitBlockView();
+  } else if (isCoi) {
+    useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities();
+  } else {
+    healSameZoneParents(parents);
+  }
+};
+
 const initialLoadingState =
   typeof window !== 'undefined' &&
   (window.location.pathname.startsWith(`/${MAP_ROUTES.DISTRICTS}/`) ||
@@ -350,6 +464,9 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       const {healParentsIfAllChildrenInSameCommunities} = useCoiAssignmentsStore.getState();
       const {setMapOptions, mapMode} = useMapControlsStore.getState();
       const focusedParentId = focusFeatures?.[0]?.id?.toString();
+      const parentIds = new Set(blockViewParents);
+      if (focusedParentId) parentIds.add(focusedParentId);
+      blockViewParents.clear();
 
       // Commit any paint still staged in accumulatedAssignments before healing:
       // the heal below reads zoneAssignments and discards the staged map, so an
@@ -367,14 +484,9 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       setMapOptions({mode: 'default'});
 
       if (mapMode === MAP_MODES.COI) {
-        healParentsIfAllChildrenInSameCommunities(
-          focusedParentId ? new Set<string>([focusedParentId]) : undefined
-        );
+        healParentsIfAllChildrenInSameCommunities(parentIds.size ? parentIds : undefined);
       } else {
-        healParentsIfAllChildrenInSameZone(
-          focusedParentId ? {_parentIds: new Set<string>([focusedParentId])} : {},
-          'state'
-        );
+        healParentsIfAllChildrenInSameZone(parentIds.size ? {_parentIds: parentIds} : {}, 'state');
       }
       // Paint by blocks: Paint/Erase go back to picking the next unit to break.
       useMapControlsStore.getState().syncBlockPicking();
@@ -515,19 +627,23 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
           ...MAP_MODE_DEFAULT_OPTIONS[mapControlsState.mapMode],
           bounds: preservedBounds,
           stateFipsSet: newStateFipsSet,
+          // Locks follow the plan across edit/display/evaluate switches; a different
+          // map starts unlocked and restores its own saved locks below.
+          lockPaintedAreas: sameMapAcrossViews ? mapControlsState.mapOptions.lockPaintedAreas : [],
         },
         // A fresh map (not just switching edit/display/eval views of the same
-        // one) defaults to painting — that's what a user opens a map to do.
-        // mapOptions resets paintBy to units, so the brush and a Paint-by-blocks
-        // pick go back to plain painting too.
+        // one) opens on the hand; a blank one switches to the brush once its
+        // data loads (demographyStore's updateData knows when it's blank).
+        // mapOptions resets paintBy to units, so a Paint-by-blocks pick goes
+        // back to plain Paint or Erase.
         activeTool:
-          mapDocument.access !== ACCESS_STATES.EDIT
-            ? ACTIVE_TOOLS.PAN
-            : !sameMapAcrossViews
-              ? ACTIVE_TOOLS.BRUSH
-              : selectShownTool(mapControlsState),
+          mapDocument.access === ACCESS_STATES.EDIT && sameMapAcrossViews
+            ? selectShownTool(mapControlsState)
+            : ACTIVE_TOOLS.PAN,
         selectedZone: communities[0]?.id ?? mapControlsState.selectedZone,
         sidebarPanels: ['population'],
+        focusedZones: [],
+        showFocusedOnly: false,
         isPainting: false,
         // Drop a remembered viewport when loading a different map so a fresh map
         // fits to its extent; keep it across same-map view switches.
@@ -538,7 +654,25 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         isEditing: mapDocument.access === ACCESS_STATES.EDIT,
       });
 
+      const documentId = mapDocument.document_id;
+      if (mapDocument.access === ACCESS_STATES.EDIT && documentId) {
+        // Restored in plain Draw too, which ignores them until Super Draw is back.
+        idb.getZoneLocks(documentId).then(zones => {
+          // Skip if another map loaded meanwhile or the user locked something already.
+          const {mapOptions} = useMapControlsStore.getState();
+          if (
+            zones.length &&
+            get().mapDocument?.document_id === documentId &&
+            !mapOptions.lockPaintedAreas.length
+          ) {
+            useMapControlsStore.setState({mapOptions: {...mapOptions, lockPaintedAreas: zones}});
+            useMapControlsStore.getState().selectUnlockedZone();
+          }
+        });
+      }
+
       useAssignmentsStore.getState().resetShatterState();
+      blockViewParents.clear();
 
       // Deduplicate zone descriptions — legacy docs may have >1 description per zone,
       // which causes save failures since the backend enforces a per-zone limit.
@@ -748,8 +882,105 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       return Array.from(zones).sort((a, b) => a - b);
     },
 
+    setZoneAlias: (zone, alias) => {
+      const {mapDocument} = get();
+      if (!mapDocument) return;
+      const zone_aliases = {...mapDocument.map_metadata?.zone_aliases};
+      // Same pipeline and cap the server applies, so the stored name is what's shown.
+      // A label another district already shows gets a _2, _3, … suffix.
+      const label = uniqueZoneLabel(
+        zone,
+        cleanZoneLabel(alias),
+        zone_aliases,
+        mapDocument.num_districts ?? 0
+      );
+      // A label equal to the district's number is its default: nothing to store.
+      const stored = label && label !== String(zone) ? label : undefined;
+      // Unchanged once cleaned: not an edit, so no unsaved mark and no save.
+      if (stored === zone_aliases[zone]) return;
+      if (stored) {
+        zone_aliases[zone] = stored;
+      } else {
+        delete zone_aliases[zone];
+      }
+      get().editMapMetadata({zone_aliases});
+    },
+
+    reorderZones: order => {
+      const {mapDocument, updated, pinnedDescriptionZone} = get();
+      if (!mapDocument) return;
+      const numDistricts = mapDocument.num_districts ?? 0;
+      // Older plans may carry a panel order; the rows show it until a reorder
+      // renumbers them, which also clears it.
+      const current = normalizeZoneOrder(mapDocument.map_metadata?.zone_order, numDistricts);
+      const next = normalizeZoneOrder(order, numDistricts);
+      const renumber = renumberingForOrder(next);
+      if (!renumber.size) return;
+      const remap = (zone: number) => renumber.get(zone) ?? zone;
+      // Row i keeps the color it showed.
+      const scheme = extendColorArray(mapDocument.color_scheme ?? DefaultColorScheme, numDistricts);
+      const color_scheme = [
+        ...current.map(zone => scheme[zone - 1]),
+        ...scheme.slice(numDistricts),
+      ];
+      const zone_aliases = renumberedAliases(
+        mapDocument.map_metadata?.zone_aliases,
+        renumber,
+        numDistricts
+      );
+      set({
+        mapDocument: {
+          ...mapDocument,
+          color_scheme,
+          document_comments: mapDocument.document_comments?.map(c =>
+            c.zone == null ? c : {...c, zone: remap(c.zone)}
+          ),
+          map_metadata: {...mapDocument.map_metadata, zone_aliases, zone_order: null},
+        },
+        pinnedDescriptionZone: pinnedDescriptionZone == null ? null : remap(pinnedDescriptionZone),
+        updated: {...updated, metadata: true, comments: true},
+      });
+      const {lockPaintedAreas} = useMapControlsStore.getState().mapOptions;
+      useMapControlsStore
+        .getState()
+        .setLockedZones(lockPaintedAreas.map(zone => (zone ? remap(zone) : zone)));
+      useMapControlsStore.setState(state => ({
+        focusedZones: state.focusedZones.map(remap),
+        selectedZone: remap(state.selectedZone),
+      }));
+      const timestamp = new Date().toISOString();
+      // Renumbers the units and writes IndexedDB with the document above.
+      useAssignmentsStore
+        .getState()
+        .removeAssignmentsForZonesAbove(numDistricts, renumber, timestamp);
+      useAssignmentsStore.getState().setClientLastUpdated(timestamp);
+      // Labels, colors, descriptions and locks aren't in the undo history, so
+      // undoing past the reorder would renumber the units back without them.
+      // The dialog says it can't be undone, like the district-count change.
+      temporalManager.clear(MAP_MODES.DISTRICTS);
+    },
+
+    editMapMetadata: patch => {
+      const {mapDocument, updated} = get();
+      if (!mapDocument) return;
+      const newMapDocument = {
+        ...mapDocument,
+        map_metadata: {...mapDocument.map_metadata, ...patch},
+      };
+      set({mapDocument: newMapDocument, updated: {...updated, metadata: true}});
+      if (mapDocument.document_id) {
+        const newClientLastUpdated = new Date().toISOString();
+        idb.updateIdbDocumentMetadata(newMapDocument, newClientLastUpdated);
+        useAssignmentsStore.getState().setClientLastUpdated(newClientLastUpdated);
+      }
+    },
+
     hoveredPublicZones: [],
-    setHoveredPublicZones: zones => set({hoveredPublicZones: zones}),
+    hoveredPublicZonesLabel: null,
+    setHoveredPublicZones: (zones, label) =>
+      set({hoveredPublicZones: zones, hoveredPublicZonesLabel: label ?? null}),
+    exportInProgress: false,
+    setExportInProgress: exporting => set({exportInProgress: exporting}),
 
     mapStatus: null,
     setMapStatus: mapStatus => {
@@ -757,29 +988,90 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       set({mapStatus: {...prev, ...mapStatus} as StatusObject});
     },
     setNumDistricts: numDistricts => {
-      const {mapDocument, updated, numCommunities} = get();
+      const {mapDocument, updated, numCommunities, pinnedDescriptionZone} = get();
       if (!mapDocument) return;
-      const newColorScheme = extendColorArray(
-        mapDocument.color_scheme ?? DefaultColorScheme,
-        Math.max(numDistricts, numCommunities)
-      );
+      const prevCount = mapDocument.num_districts ?? 0;
+      const lowering = numDistricts < prevCount;
+      // The districts that go are the panel's last rows: they swap numbers with
+      // the kept districts above the new count, carrying color, label,
+      // description, lock and focus with them.
+      const renumber = lowering
+        ? swapsToDropLastRows(
+            normalizeZoneOrder(mapDocument.map_metadata?.zone_order, prevCount),
+            numDistricts
+          )
+        : new Map<number, number>();
+      const remap = (zone: number) => renumber.get(zone) ?? zone;
+      const colors = mapDocument.color_scheme ?? DefaultColorScheme;
+      const swappedColors = [...colors];
+      renumber.forEach((to, from) => (swappedColors[to - 1] = colors[from - 1]));
+      const {zone_aliases, zone_order} = mapDocument.map_metadata ?? {};
       const updatedDocument = {
         ...mapDocument,
         num_districts: numDistricts,
-        color_scheme: newColorScheme,
+        color_scheme: extendColorArray(swappedColors, Math.max(numDistricts, numCommunities)),
+        document_comments: mapDocument.document_comments?.map(c =>
+          c.zone == null ? c : {...c, zone: remap(c.zone)}
+        ),
+        ...(mapDocument.map_metadata && {
+          map_metadata: {
+            ...mapDocument.map_metadata,
+            // Labels past the count go; a new district's default label can't
+            // repeat another district's (see aliasesForCount).
+            ...(zone_aliases && {
+              zone_aliases: aliasesForCount(
+                Object.fromEntries(
+                  Object.entries(zone_aliases).map(([zone, label]) => [remap(Number(zone)), label])
+                ),
+                prevCount,
+                numDistricts
+              ),
+            }),
+            ...(zone_order && {zone_order: zone_order.map(remap)}),
+          },
+        }),
       };
       set({
         mapDocument: updatedDocument,
+        pinnedDescriptionZone: pinnedDescriptionZone == null ? null : remap(pinnedDescriptionZone),
         updated: {
           ...updated,
           metadata: true,
+          comments: updated.comments || renumber.size > 0,
         },
       });
+      // Locks on districts that no longer exist would come back if the count is
+      // raised again; dropping them through setLockedZones updates the saved copy too.
+      const {lockPaintedAreas} = useMapControlsStore.getState().mapOptions;
+      const keptLocks = lockPaintedAreas
+        .map(zone => (zone ? remap(zone) : zone))
+        .filter(zone => !zone || zone <= numDistricts);
+      if (keptLocks.join() !== lockPaintedAreas.join()) {
+        useMapControlsStore.getState().setLockedZones(keptLocks);
+      }
+      // Focus on districts that no longer exist would filter tables down to
+      // rows that aren't there.
+      useMapControlsStore.setState(state => {
+        const focusedZones = state.focusedZones.map(remap).filter(zone => zone <= numDistricts);
+        const selectedZone = remap(state.selectedZone);
+        return {
+          focusedZones,
+          showFocusedOnly: focusedZones.length > 0 && state.showFocusedOnly,
+          selectedZone: selectedZone <= numDistricts ? selectedZone : 1,
+        };
+      });
+      const newClientLastUpdated = new Date().toISOString();
+      if (lowering) {
+        // Its IndexedDB write carries the document above: one write, not two racing.
+        useAssignmentsStore
+          .getState()
+          .removeAssignmentsForZonesAbove(numDistricts, renumber, newClientLastUpdated);
+      }
       // Update IDB to persist the change locally
       if (mapDocument.document_id) {
-        const newClientLastUpdated = new Date().toISOString();
         // Update assignments store's clientLastUpdated so SavePopover detects the change
         useAssignmentsStore.getState().setClientLastUpdated(newClientLastUpdated);
+        if (lowering) return;
 
         idb
           .getDocument(mapDocument.document_id)
@@ -1110,13 +1402,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         },
       });
 
-      useMapControlsStore.setState(state => ({
-        selectedZone: remappedSelectedZone,
-        mapOptions: {
-          ...state.mapOptions,
-          lockPaintedAreas: remappedLockedZones,
-        },
-      }));
+      useMapControlsStore.setState({selectedZone: remappedSelectedZone});
+      useMapControlsStore.getState().setLockedZones(remappedLockedZones);
 
       useCoiAssignmentsStore.getState().removeCommunity(communityId);
 
@@ -1142,6 +1429,13 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       if (!mapDocument?.districtr_map_slug || !geoids.length) return null;
       const {mapMode} = useMapControlsStore.getState();
       temporalManager.pause(mapMode);
+      // The blocks come from the combined archive. Wait for its tiles to be in
+      // view too, since a unit shattered before that draws as an empty hole.
+      requestBlockTiles(mapDocument);
+      const blockTilesLoaded = Promise.race([
+        blockTilesReady(mapDocument).then(() => true),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), BLOCK_TILES_TIMEOUT_MS)),
+      ]);
       const edgesResult = await getChildEdges({
         districtr_map_slug: mapDocument.districtr_map_slug,
         geoids,
@@ -1149,20 +1443,35 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         console.error(err);
         return undefined;
       });
-      if (!edgesResult?.length) {
+      const failure = !edgesResult?.length
+        ? 'no-children'
+        : !(await blockTilesLoaded)
+          ? 'no-block-tiles'
+          : null;
+      // The waits above can last seconds. If the user has left this plan meanwhile, the
+      // rest would write the shatter, or its failure, into the plan now open. Loading a
+      // plan resets the map lock, which leaves undo tracking to restore.
+      if (get().mapDocument?.document_id !== mapDocument.document_id) {
+        temporalManager.resume(mapMode);
+        return null;
+      }
+      if (!edgesResult?.length || failure) {
         temporalManager.resume(mapMode);
         set({
           notification: {
             importance: 2,
             type: 'error',
-            message: `Breaking this geography failed. Please refresh this page and try again. If this error persists, please share the error code below the Districtr team.`,
-            id: `break-patchShatter-no-children-${mapDocument?.districtr_map_slug}-${mapDocument?.document_id}-geoid-${JSON.stringify(geoids)}`,
+            // The block tiles keep loading after the wait gives up, and a refresh would
+            // start that load over.
+            message:
+              failure === 'no-block-tiles'
+                ? `The blocks for this area are still loading. Please wait a moment and try again. If this error persists, please share the error code below the Districtr team.`
+                : `Breaking this geography failed. Please refresh this page and try again. If this error persists, please share the error code below the Districtr team.`,
+            id: `break-patchShatter-${failure}-${mapDocument?.districtr_map_slug}-${mapDocument?.document_id}-geoid-${JSON.stringify(geoids)}`,
           },
         });
         return null;
       }
-      // TODO Need to return child edges even if the parent is already shattered
-      // currently returns nothing
       const {
         shatterIds,
         parentToChild: currentParentToChild,
@@ -1250,41 +1559,42 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       if (mapLock || !mapDocument?.districtr_map_slug) {
         return;
       }
-      const {setMapOptions} = useMapControlsStore.getState();
       setMapLock({isLocked: true, reason: 'Breaking districts'});
       const geoids = features.map(f => f.id?.toString()).filter(Boolean) as string[];
       const edgesResult = await get().breakUnits(geoids);
-      if (!edgesResult) {
-        setMapLock(null);
-        return;
-      }
-      const captiveIds = new Set(edgesResult.map(edge => edge.child_path));
-
-      const featureBbox = features[0].geometry && bbox(features[0].geometry);
-      // Pad the unit's bbox so the fitted block view has breathing room around
-      // the broken unit. Generous: the geometry is a queried tile feature, so
-      // it's clipped at tile boundaries and the bbox can undershoot the unit.
-      let mapBbox: maplibregl.LngLatBoundsLike | undefined = undefined;
-      if (featureBbox?.length && featureBbox.length >= 4) {
-        const [west, south, east, north] = featureBbox as [number, number, number, number];
-        const padX = (east - west) * 0.3;
-        const padY = (north - south) * 0.3;
-        mapBbox = [west - padX, south - padY, east + padX, north + padY];
-      }
+      // Left the plan meanwhile: loading the new one reset the lock.
+      if (get().mapDocument?.document_id !== mapDocument.document_id) return;
+      setMapLock(null);
+      if (edgesResult) await get().enterBlockView(geoids[0]);
+    },
+    enterBlockView: async parentId => {
+      const {mapDocument, getMapRef} = get();
+      const {setMapOptions, mapMode} = useMapControlsStore.getState();
+      const {parentToChild} =
+        mapMode === MAP_MODES.COI
+          ? useCoiAssignmentsStore.getState()
+          : useAssignmentsStore.getState();
+      const children = parentToChild.get(parentId);
+      if (!children?.size) return;
+      blockViewParents.add(parentId);
+      // The whole unit's extent across loaded tiles: a clicked feature is only
+      // the piece in one tile. BlockModePill's re-center also takes in pieces
+      // from tiles loaded later.
+      const unitBbox = queryRenderedGeoIdBounds(getMapRef(), mapDocument, [parentId]);
 
       set({
-        mapLock: null,
-        captiveIds,
+        captiveIds: new Set(children),
         focusFeatures: [
           {
-            id: features[0].id,
+            id: parentId,
             source: BLOCK_SOURCE_ID,
             sourceLayer: mapDocument?.parent_layer,
           },
         ],
       });
       // Inside the broken unit, go back to the tool that picked it (Paint by
-      // blocks picks with Paint or Erase); anything else paints.
+      // blocks picks with Paint or Erase), and Paint or Erase stay so a click
+      // outside the unit moves on to the clicked one; anything else paints.
       const {activeTool, blockPaintTool} = useMapControlsStore.getState();
       if (activeTool !== ACTIVE_TOOLS.BRUSH && activeTool !== ACTIVE_TOOLS.ERASER) {
         useMapControlsStore.setState({
@@ -1298,7 +1608,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       }
       setMapOptions({
         mode: 'break',
-        bounds: mapBbox,
+        // Padded so the fitted block view has breathing room around the unit.
+        bounds: unitBbox ? padBbox(unitBbox, 0.3) : undefined,
       });
     },
     handleReset: async () => {
@@ -1338,6 +1649,10 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         });
         resetZoneAssignments();
         resetShatterState();
+        // District labels go with the painting; they save like any label edit.
+        get().editMapMetadata({zone_aliases: {}, zone_order: null});
+        // Undo would bring back the painting the server just deleted.
+        temporalManager.clear(MAP_MODES.DISTRICTS);
 
         set({
           appLoadingState: APP_LOADING_STATES.LOADED,

@@ -5,9 +5,16 @@ import {Overlay} from '@utils/api/apiHandlers/types';
 import {useMapStore} from './mapStore';
 import {useMapControlsStore} from './mapControlsStore';
 import {dissolve} from '@turf/turf';
-import {Feature, GeoJSONFeature, MapGeoJSONFeature, Map as MaplibreMap} from 'maplibre-gl';
+import {
+  Feature,
+  GeoJSONFeature,
+  GeoJSONSource,
+  MapGeoJSONFeature,
+  Map as MaplibreMap,
+} from 'maplibre-gl';
 import {COUNTY_SOURCE_ID} from '@constants/map/layerIds';
 import {overlayIdOf} from '@constants/map/paintBy';
+import GeometryWorker from '@utils/GeometryWorker';
 
 const COUNTY_SOURCE_LAYER = 'tl_2023_us_county';
 
@@ -51,6 +58,13 @@ export interface OverlayPaintConstraint {
   featureId: string;
   features: MapGeoJSONFeature[];
   featureName?: string;
+  /**
+   * Units whose points fall inside the mask, for the county brush; filled in
+   * shortly after an overlay mask is picked. County masks match by FIPS instead.
+   * ponytail: blocks of a unit broken after the pick aren't in it; re-pick the
+   * mask, or recompute on break if that turns out to matter.
+   */
+  unitIds?: Set<string>;
 }
 
 /** Painting by overlay area needs that overlay drawn (its areas are what the
@@ -67,6 +81,33 @@ interface LayersBeforeMask {
   showCountyBoundaries?: boolean;
   prominentCountyNames?: boolean;
 }
+
+type MaskGeometry = GeoJSON.Polygon | GeoJSON.MultiPolygon;
+
+/**
+ * The picked pieces cover only the tiles loaded at pick time; a GeoJSON
+ * source has the whole shape.
+ * ponytail: PMTiles overlays (none today) keep the loaded pieces, so units
+ * beyond them count as outside; fetch the feature if those become masks.
+ */
+const wholeMaskGeometries = async (
+  map: MaplibreMap,
+  overlay: Overlay | undefined,
+  featureId: string,
+  pieces: MapGeoJSONFeature[]
+): Promise<MaskGeometry[]> => {
+  const source = overlay && map.getSource(`overlay-source-${overlay.overlay_id}`);
+  if (overlay && source?.type === 'geojson') {
+    const data = await (source as GeoJSONSource).getData();
+    const idProperty = overlay.id_property || 'id';
+    const whole =
+      data.type === 'FeatureCollection'
+        ? data.features.filter(f => String(f.properties?.[idProperty]) === String(featureId))
+        : [];
+    if (whole.length) return whole.map(f => f.geometry as MaskGeometry);
+  }
+  return pieces.map(f => f.geometry as MaskGeometry);
+};
 
 export interface OverlayStore {
   _idCache: Map<string, boolean>;
@@ -212,27 +253,32 @@ export const useOverlayStore = create(
         }
         const matchingFeatures = queryAreaFeatures(mapRef, overlayId, featureId);
         if (matchingFeatures.length > 0) {
-          // County brush and paint masks are mutually exclusive: county-brush
-          // features carry no geometry, and the mask filter is geometric
-          // (filterFeatures reads f.geometry). setPaintBy already clears the
-          // mask when painting by county starts; this is the same exclusion from
-          // the other direction, so neither order of clicks combines the two.
-          const {mapOptions, setMapOptions} = useMapControlsStore.getState();
-          if (mapOptions.paintBy === 'counties') setMapOptions({paintBy: 'units'});
-          set({
-            paintConstraint: {
-              overlayId: overlayId,
-              featureId: featureId,
-              // Reference needs to be made into a new object since
-              // this comes from a worker
-              features: matchingFeatures.map(f => ({
-                ...f,
-                geometry: f.geometry,
-              })) as MapGeoJSONFeature[],
-            },
-            _idCache: new Map<string, boolean>(),
-            selectingLayerId: null,
-          });
+          const paintConstraint: OverlayPaintConstraint = {
+            overlayId: overlayId,
+            featureId: featureId,
+            // Reference needs to be made into a new object since
+            // this comes from a worker
+            features: matchingFeatures.map(f => ({
+              ...f,
+              geometry: f.geometry,
+            })) as MapGeoJSONFeature[],
+          };
+          set({paintConstraint, _idCache: new Map<string, boolean>(), selectingLayerId: null});
+          // Work out the county brush's units once, so hovering a big county
+          // doesn't test each unit's shape against the mask.
+          if (overlayId !== COUNTY_SOURCE_ID && GeometryWorker) {
+            const worker = GeometryWorker;
+            const overlay = useMapStore
+              .getState()
+              .mapDocument?.overlays?.find(o => o.overlay_id === overlayId);
+            wholeMaskGeometries(mapRef, overlay, featureId, paintConstraint.features)
+              .then(geometries => worker.getIdsInPolygons(geometries))
+              .then(ids => {
+                if (get().paintConstraint !== paintConstraint) return;
+                set({paintConstraint: {...paintConstraint, unitIds: new Set(ids)}});
+              })
+              .catch(console.error);
+          }
           return;
         } else {
           clearPaintConstraint();

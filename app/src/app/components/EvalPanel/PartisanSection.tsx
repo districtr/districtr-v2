@@ -1,8 +1,9 @@
 'use client';
-import {Fragment, useState} from 'react';
+import {useState} from 'react';
 import * as Accordion from '@radix-ui/react-accordion';
-import {Flex, Text, Table, Heading, Select} from '@radix-ui/themes';
-import {TriangleRightIcon} from '@radix-ui/react-icons';
+import NextLink from 'next/link';
+import {Flex, Link, Text, Table, Heading, HoverCard, Select} from '@radix-ui/themes';
+import {CheckIcon, Cross2Icon, TriangleRightIcon} from '@radix-ui/react-icons';
 import {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
 import {formatElectionKey, parseElectionKey, selectFtvElections} from '@/app/utils/elections';
 import {formatNumber} from '@/app/utils/numbers';
@@ -10,8 +11,25 @@ import {NUMBER_FORMATS} from '@/app/constants/demography/format';
 import {PovSwitcher, type Pov} from '@components/Shared/PovSwitcher';
 import {getReadableTextColor} from '@/app/utils/colors';
 import {HelpTip, HELP_TIP_FAST_DELAY} from '@components/HelpTip/HelpTip';
-import {HOVER_BTN_STYLE, HoverTrigger, hoverHandlers} from './HoverTrigger';
+import {HOVER_BTN_STYLE, HoverTrigger} from './HoverTrigger';
+import {isPlanComplete} from './planCompleteness';
+import {
+  FTV_DEFAULT_MEASURE,
+  FTV_DEFAULT_THRESHOLD_PERCENT,
+  FTV_ELECTIONS_NEEDED,
+  FTV_MEASURE_LABELS,
+  FTV_THRESHOLD_PERCENTS,
+  formatFtvThreshold,
+  ftvResult,
+  ftvThresholdSelectable,
+  type FtvMeasure,
+} from './freedomToVote';
 import {useDistrictHover} from '@/app/hooks/useDistrictHover';
+import {useEditableDocId} from '@/app/hooks/useEditableDocId';
+import {useMapStore} from '@store/mapStore';
+import {useToolbarStore} from '@/app/store/toolbarStore';
+import {MAP_ROUTES} from '@constants/document/routes';
+import {editPath} from '@utils/map/editUrl';
 
 interface PartisanSectionProps {
   evaluation: DocumentEvaluation;
@@ -20,6 +38,8 @@ interface PartisanSectionProps {
 const DEM = '#2563eb';
 const REP = '#dc2626';
 const NEUTRAL = 'rgba(128, 128, 128, 0.08)';
+// An icon that stands in a line of text, like a character.
+const VERDICT_ICON_STYLE: React.CSSProperties = {display: 'inline', verticalAlign: 'text-bottom'};
 
 const demBg = (alpha: number) =>
   `color-mix(in srgb, ${DEM} ${(alpha * 100).toFixed(0)}%, transparent)`;
@@ -40,15 +60,12 @@ const METRIC_CUTOFF = {
 
 const MAX_ALPHA = 0.6;
 
+// A pointer that only crosses the election count on its way elsewhere opens nothing.
+const ELECTION_LIST_OPEN_DELAY_MS = 150;
+
 // Slack for threshold comparisons so a share sitting exactly on a cutoff
 // isn't flipped by floating-point rounding.
 const FLOAT_TOLERANCE = 1e-9;
-
-// Highlights a Disproportionality cell in either table above/below while the "4 recent
-// statewide elections" trigger is hovered, so the reader can see exactly which rows the
-// FTV verdict sentence is talking about.
-const ftvCellHighlight = (isFtvElection: boolean): React.CSSProperties =>
-  isFtvElection ? {boxShadow: 'inset 0 0 0 2px var(--accent-9)'} : {};
 
 // All metrics are dem-POV: positive = dem advantage (blue), negative = rep advantage (red).
 const scaledBg = (value: number | undefined, cutoff: number) => {
@@ -82,6 +99,54 @@ const ftvHelpTipTrigger = (
   </HelpTip>
 );
 
+const ftvReadMoreTrigger = (
+  <HelpTip tip="freedomToVoteTest" openDelay={HELP_TIP_FAST_DELAY}>
+    <button type="button" style={HOVER_BTN_STYLE}>
+      read more
+    </button>
+  </HelpTip>
+);
+
+/** Inline text that lists elections while hovered. */
+const ElectionListHover: React.FC<{keys: string[]; bold?: boolean; children: React.ReactNode}> = ({
+  keys,
+  bold,
+  children,
+}) => (
+  <HoverCard.Root openDelay={ELECTION_LIST_OPEN_DELAY_MS} closeDelay={0}>
+    <HoverCard.Trigger>
+      <button
+        type="button"
+        style={bold ? {...HOVER_BTN_STYLE, fontWeight: 'bold'} : HOVER_BTN_STYLE}
+      >
+        {children}
+      </button>
+    </HoverCard.Trigger>
+    <HoverCard.Content size="1">
+      <ul className="m-0 list-none p-0">
+        {keys.map(key => (
+          <Text key={key} size="2" asChild>
+            <li>{formatElectionKey(key)}</li>
+          </Text>
+        ))}
+      </ul>
+    </HoverCard.Content>
+  </HoverCard.Root>
+);
+
+type ElectionShowMode = 'all' | 'ftv-only';
+
+/** Seat share minus benchmark seat share as points towards a party, e.g. "6.0% D". */
+const formatFtvDiff = (demAdvantage: number): string => {
+  const points = (Math.abs(demAdvantage) * 100).toFixed(1);
+  if (Number(points) === 0) return `${points}%`;
+  return `${points}% ${demAdvantage > 0 ? 'D' : 'R'}`;
+};
+
+/** A share as a percentage with one decimal, e.g. "54.2%"; a dash where it is missing. */
+const formatShare = (share: number | null): string =>
+  formatNumber(share ?? undefined, NUMBER_FORMATS.PERCENT) ?? '—';
+
 const LEVEL_ORDER: Record<string, number> = {pres: 0, sen: 1, gov: 2, ag: 3};
 
 function sortElections(keys: string[]): string[] {
@@ -97,15 +162,78 @@ function sortElections(keys: string[]): string[] {
 
 export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) => {
   const [pov, setPov] = useState<Pov>('dem');
-  const [ftvHover, setFtvHover] = useState(false);
-  const [ftvPassHover, setFtvPassHover] = useState(false);
-  const [hoveredFtvKey, setHoveredFtvKey] = useState<string | null>(null);
+  const [electionShowMode, setElectionShowMode] = useState<ElectionShowMode>('all');
   const [competitiveBand, setCompetitiveBand] = useState('3');
+  const [ftvMeasure, setFtvMeasure] = useState<FtvMeasure>(FTV_DEFAULT_MEASURE);
+  const [ftvThresholdPercent, setFtvThresholdPercent] = useState(
+    String(FTV_DEFAULT_THRESHOLD_PERCENT)
+  );
+  const planDistricts = useMapStore(state => state.mapDocument?.num_districts);
+  const publicId = useMapStore(state => state.mapDocument?.public_id ?? null);
+  const editDocId = useEditableDocId();
+  const setSuperDraw = useToolbarStore(state => state.setSuperDraw);
   const {onDistrictEnter, onDistrictLeave} = useDistrictHover();
   const elections = sortElections(Object.keys(evaluation.seats ?? {}));
   const n = elections.length;
   const competitiveness = evaluation.competitiveness;
   if (!n && !competitiveness) return null;
+
+  const sectionHeader = (
+    <Accordion.Trigger asChild>
+      <Flex align="center" gap="1" className="cursor-pointer w-full group" py="2">
+        <TriangleRightIcon
+          width={16}
+          height={16}
+          className="transition-transform duration-200 group-data-[state=open]:rotate-90"
+        />
+        <Heading size="5">Election Results and Partisanship</Heading>
+      </Flex>
+    </Accordion.Trigger>
+  );
+
+  // Vote and seat figures of an unfinished plan describe only its drawn part, so the
+  // section points to where the plan is finished and where the drawn part's election
+  // results are: the sidebar of Draw mode, or of View mode for a reader who cannot edit.
+  if (isPlanComplete(evaluation, planDistricts) === false) {
+    // Like the mode switcher's Draw entry, the link to Draw mode leaves Super Draw.
+    const mapLink = editDocId
+      ? {
+          href: editPath(MAP_ROUTES.DISTRICTS, editDocId, publicId),
+          label: 'Go to Draw mode',
+          onClick: () => setSuperDraw(false),
+        }
+      : publicId !== null
+        ? {
+            href: `/${MAP_ROUTES.DISTRICTS}/${publicId}`,
+            label: 'Go to View mode',
+            onClick: undefined,
+          }
+        : null;
+    return (
+      <Accordion.Root type="single" collapsible>
+        <Accordion.Item value="partisan">
+          {sectionHeader}
+          <Accordion.Content className="pl-8">
+            <Text size="2" as="p">
+              The partisan metrics are hidden for incomplete plans.
+              {mapLink && (
+                <>
+                  {' '}
+                  <Link asChild>
+                    <NextLink href={mapLink.href} onClick={mapLink.onClick}>
+                      {mapLink.label}
+                    </NextLink>
+                  </Link>{' '}
+                  {editDocId && 'to finish the plan, or '}to see the election results of the
+                  districts drawn so far, under Stats → Elections.
+                </>
+              )}
+            </Text>
+          </Accordion.Content>
+        </Accordion.Item>
+      </Accordion.Root>
+    );
+  }
 
   const povColor = pov === 'dem' ? DEM : REP;
   const povBg = pov === 'dem' ? demBg : repBg;
@@ -116,59 +244,31 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
   const numDistricts = firstSeats?.total ?? null;
 
   const ftv = selectFtvElections(Object.keys(evaluation.seats ?? {}));
-  const ftvThreshold = ftv && numDistricts ? Math.max(0.07, 1 / numDistricts) : null;
   const ftvElections = ftv ? [...ftv.pres, ...ftv.sen] : [];
-  const ftvKeySet = ftv ? new Set(ftvElections) : null;
-  // A missing disproportionality value (the backend metric raises on an
-  // election with zero D+R votes, isolated per-metric) must not silently
-  // score as a failed contest — treat it the same as "not enough data".
-  const ftvHasCompleteData =
-    ftv &&
-    ftvThreshold !== null &&
-    ftvElections.every(key => evaluation.disproportionality?.[key] !== undefined);
-  const ftvPassingKeys = ftvHasCompleteData
-    ? new Set(
-        ftvElections.filter(
-          key => Math.abs(evaluation.disproportionality![key]) <= ftvThreshold! + FLOAT_TOLERANCE
-        )
-      )
-    : null;
-  const ftvPassCount = ftvPassingKeys ? ftvPassingKeys.size : null;
-  const ftvOverallPass = ftvPassCount !== null ? ftvPassCount >= 3 : null;
-  const isFtvHighlighted = (key: string) =>
-    (ftvHover && !!ftvKeySet?.has(key)) ||
-    (ftvPassHover && !!ftvPassingKeys?.has(key)) ||
-    hoveredFtvKey === key;
-  // The bound is 1/k seats when that's looser than the flat 7% floor — state it
-  // in whichever form is actually binding, rather than always the raw percentage.
-  const ftvBoundPhrase =
-    ftvThreshold !== null && numDistricts !== null
-      ? 1 / numDistricts > 0.07
-        ? `1 out of ${numDistricts} seats (${(ftvThreshold * 100).toFixed(1)}% of the seat share)`
-        : '7%'
+  // The Proportionality and Other Partisanship Metrics tables list every election or
+  // only the test's; the Freedom-To-Vote table always lists the test's.
+  const onlyFtvElections = ftv !== null && electionShowMode === 'ftv-only';
+  const tableElections = onlyFtvElections
+    ? elections.filter(key => ftvElections.includes(key))
+    : elections;
+  // null when the dataset lacks the four test elections or one of them lacks data.
+  const ftvOutcome =
+    ftv && numDistricts
+      ? ftvResult({
+          seats: evaluation.seats,
+          voteShares: evaluation.vote_shares,
+          elections: ftvElections,
+          numDistricts,
+          measure: ftvMeasure,
+          thresholdPercent: Number(ftvThresholdPercent),
+        })
       : null;
-
-  // FTV table's vote/seat share rows follow the pov toggle above, same as the
-  // Proportionality table. The "Repub tilt"/"Dem tilt" verdict wording stays
-  // fixed either way — it names whichever party is actually favored, not a
-  // POV-relative framing.
-  const povVoteShare = (key: string) => {
-    const dem = evaluation.vote_shares?.[key]?.dem;
-    if (dem === undefined) return null;
-    return pov === 'dem' ? dem : 1 - dem;
-  };
-  const povSeatShare = (key: string) => {
-    const s = evaluation.seats?.[key];
-    if (!s || !s.total) return null;
-    const demShare = s.dem / s.total;
-    return pov === 'dem' ? demShare : 1 - demShare;
-  };
-  const ftvVerdict = (key: string): 'pass' | 'dem' | 'rep' | null => {
-    const disprop = evaluation.disproportionality?.[key];
-    if (disprop === undefined || ftvThreshold === null) return null;
-    if (Math.abs(disprop) <= ftvThreshold + FLOAT_TOLERANCE) return 'pass';
-    return disprop > 0 ? 'dem' : 'rep';
-  };
+  // The Freedom-To-Vote table's seat share and target columns follow the pov toggle,
+  // like the Proportionality table. The difference and the "R tilt"/"D tilt" verdict
+  // name whichever party is favored under either point of view.
+  const povShare = (demShare: number) => (pov === 'dem' ? demShare : 1 - demShare);
+  const ftvDiffCutoff =
+    ftvMeasure === 'simplified_efficiency_gap' ? METRIC_CUTOFF.efficiency_gap : METRIC_CUTOFF.disp;
 
   const avgSeatSkew =
     n > 0 && evaluation.disproportionality && numDistricts !== null
@@ -195,28 +295,288 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
     s => Math.abs(s - 0.5) <= competitiveBandFraction + FLOAT_TOLERANCE
   ).length;
 
+  // The target and the threshold of the Freedom-To-Vote test. A threshold below one
+  // seat's share would bind nowhere, so it is disabled.
+  const ftvSelectors = (
+    <Flex align="center" gap="3" wrap="wrap">
+      <Flex align="center" gap="1">
+        <Text size="1" color="gray">
+          Target
+        </Text>
+        <Select.Root
+          size="1"
+          value={ftvMeasure}
+          onValueChange={v => setFtvMeasure(v as FtvMeasure)}
+        >
+          <Select.Trigger aria-label="Freedom-To-Vote target" />
+          <Select.Content>
+            {(Object.keys(FTV_MEASURE_LABELS) as FtvMeasure[]).map(measure => (
+              <Select.Item key={measure} value={measure}>
+                {FTV_MEASURE_LABELS[measure]}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </Flex>
+      <Flex align="center" gap="1">
+        <Text size="1" color="gray">
+          Threshold
+        </Text>
+        <Select.Root size="1" value={ftvThresholdPercent} onValueChange={setFtvThresholdPercent}>
+          <Select.Trigger aria-label="Freedom-To-Vote threshold" />
+          <Select.Content>
+            {FTV_THRESHOLD_PERCENTS.map(percent => (
+              <Select.Item
+                key={percent}
+                value={String(percent)}
+                disabled={numDistricts !== null && !ftvThresholdSelectable(percent, numDistricts)}
+              >
+                {percent}%
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+        {numDistricts !== null && (
+          <Text size="1" color="gray" wrap="nowrap">
+            or one seat ({formatFtvThreshold(1 / numDistricts)})
+          </Text>
+        )}
+      </Flex>
+    </Flex>
+  );
+
+  // Shared by the two tables it governs; hidden when the plan has no test elections.
+  const electionSelector = ftv !== null && (
+    <Flex align="center" gap="1">
+      <Text size="1" color="gray">
+        Show
+      </Text>
+      <Select.Root
+        size="1"
+        value={electionShowMode}
+        onValueChange={v => setElectionShowMode(v as ElectionShowMode)}
+      >
+        <Select.Trigger />
+        <Select.Content>
+          <Select.Item value="all">All elections</Select.Item>
+          <Select.Item value="ftv-only">FTV elections</Select.Item>
+        </Select.Content>
+      </Select.Root>
+    </Flex>
+  );
+
+  // The third cell of a district row in the competitiveness table: the one trigger
+  // that highlights the row's districts on the map, where the row's name labels the
+  // highlight.
+  const highlightCell = (districts: number[], rowName: string) => (
+    <Table.Cell>
+      {districts.length > 0 && (
+        <Text size="2" wrap="nowrap">
+          <HoverTrigger
+            chip
+            onEnter={() => onDistrictEnter(districts, rowName)}
+            onLeave={onDistrictLeave}
+          >
+            {districts.length === 1 ? 'Highlight this district' : 'Highlight these districts'}
+          </HoverTrigger>
+        </Text>
+      )}
+    </Table.Cell>
+  );
+
   return (
     <Accordion.Root type="single" collapsible>
       <Accordion.Item value="partisan">
-        <Accordion.Trigger asChild>
-          <Flex align="center" gap="1" className="cursor-pointer w-full group" py="2">
-            <TriangleRightIcon
-              width={16}
-              height={16}
-              className="transition-transform duration-200 group-data-[state=open]:rotate-90"
-            />
-            <Heading size="5">Election Results and Partisanship</Heading>
-          </Flex>
-        </Accordion.Trigger>
+        {sectionHeader}
         <Accordion.Content className="pl-8">
           {n > 0 && (
             <Text size="2" mb="3" as="p">
               Our current dataset contains{' '}
-              <strong>
+              <ElectionListHover keys={elections} bold>
                 {n} recent statewide election{n !== 1 ? 's' : ''}
-              </strong>
+              </ElectionListHover>
               .{' '}
             </Text>
+          )}
+
+          {/* Freedom-To-Vote Test */}
+          {n > 0 && (
+            <>
+              <Heading size="3" align="center" mb="2" mt="4">
+                Freedom-To-Vote Test
+              </Heading>
+              {ftvOutcome === null && (
+                <Text size="2" mb="3" as="p">
+                  Not enough recent Presidential and Senate election data is available to score this
+                  plan against the {ftvHelpTipTrigger} (FTV).
+                </Text>
+              )}
+              {ftvOutcome !== null && (
+                <>
+                  <Text size="2" mb="2" as="p">
+                    Next we will look at the Freedom-To-Vote Test (FTV Test) for partisan balance,
+                    adapted from legislation first introduced in Congress in 2021 (
+                    {ftvReadMoreTrigger}). The FTV Test uses four specific elections to test a plan:
+                    the last two Senate races and the last two Presidential races. For this plan
+                    that is <ElectionListHover keys={ftvElections}>these four</ElectionListHover>.
+                  </Text>
+                  <Text size="2" mb="2" as="p">
+                    To use the test, you must decide whether <strong>efficiency gap</strong> or{' '}
+                    <strong>proportionality</strong> sets the target for a fair number of seats.
+                    (Proportionality says that a party with 55% of the vote deserves 55% of the
+                    seats, and efficiency gap gives a double-bonus, preferring 60% of seats.) You
+                    must also choose a threshold, allowing deviation from the target by X percentage
+                    points or one seat, whatever is larger. A plan passes if it&apos;s within that
+                    tolerance in at least three out of four of the test elections. Under the
+                    proposed law, a plan that fails the test must be defended in court by giving the
+                    plan&apos;s justification in the context of what was possible.
+                  </Text>
+                  <Flex mb="2" gap="4" align="center" justify="between" wrap="wrap">
+                    <PovSwitcher pov={pov} setPov={setPov} />
+                    {ftvSelectors}
+                  </Flex>
+                  <div
+                    className="mb-2"
+                    style={{width: 'fit-content', overflowX: 'auto', maxWidth: '100%'}}
+                  >
+                    <Table.Root size="1" variant="surface">
+                      <Table.Header>
+                        <Table.Row>
+                          <Table.ColumnHeaderCell justify="center">Election</Table.ColumnHeaderCell>
+                          {/* Diff is the seat share minus the next column: the target seat
+                              share under the efficiency gap, the vote share under
+                              proportionality. */}
+                          <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
+                            {pov === 'dem' ? 'D' : 'R'} Seat
+                            <br />
+                            Share
+                          </Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center" style={{color: povColor}}>
+                            {ftvMeasure === 'simplified_efficiency_gap' ? (
+                              <HoverCard.Root
+                                openDelay={ELECTION_LIST_OPEN_DELAY_MS}
+                                closeDelay={0}
+                              >
+                                <HoverCard.Trigger>
+                                  <button
+                                    type="button"
+                                    style={{
+                                      ...HOVER_BTN_STYLE,
+                                      fontWeight: 'bold',
+                                      color: 'inherit',
+                                    }}
+                                  >
+                                    {pov === 'dem' ? 'D' : 'R'} Efficiency Gap
+                                    <br />
+                                    Target
+                                  </button>
+                                </HoverCard.Trigger>
+                                <HoverCard.Content size="1">
+                                  <Text size="2">
+                                    50% + 2 × ({pov === 'dem' ? 'D' : 'R'} vote share − 50%), kept
+                                    between 0% and 100%
+                                  </Text>
+                                </HoverCard.Content>
+                              </HoverCard.Root>
+                            ) : (
+                              <>
+                                {pov === 'dem' ? 'D' : 'R'} Vote
+                                <br />
+                                Share
+                              </>
+                            )}
+                          </Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center">Diff</Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center">
+                            Close enough
+                            <br />({formatFtvThreshold(ftvOutcome.threshold)} Threshold)
+                          </Table.ColumnHeaderCell>
+                          <Table.ColumnHeaderCell justify="center">
+                            Test result
+                          </Table.ColumnHeaderCell>
+                        </Table.Row>
+                      </Table.Header>
+                      <Table.Body>
+                        {ftvOutcome.elections.map(
+                          ({key, demSeatShare, demTarget, demAdvantage, verdict}, index) => (
+                            <Table.Row key={key}>
+                              <Table.Cell justify="center">
+                                <Text size="2" weight="bold" wrap="nowrap">
+                                  {formatElectionKey(key)}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell justify="center">
+                                <Text size="2" wrap="nowrap">
+                                  {formatShare(povShare(demSeatShare))}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell justify="center">
+                                <Text size="2" wrap="nowrap">
+                                  {formatShare(povShare(demTarget))}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell
+                                justify="center"
+                                style={{
+                                  backgroundColor: scaledBg(demAdvantage, ftvDiffCutoff),
+                                  color: scaledTextColor(demAdvantage, ftvDiffCutoff),
+                                }}
+                              >
+                                <Text size="2" wrap="nowrap">
+                                  {formatFtvDiff(demAdvantage)}
+                                </Text>
+                              </Table.Cell>
+                              <Table.Cell justify="center">
+                                <Text size="2" wrap="nowrap">
+                                  {verdict === 'pass' ? (
+                                    <CheckIcon
+                                      aria-label="Close enough"
+                                      style={{...VERDICT_ICON_STYLE, color: 'var(--green-9)'}}
+                                    />
+                                  ) : (
+                                    <>
+                                      <Cross2Icon
+                                        aria-label="Not close enough"
+                                        style={VERDICT_ICON_STYLE}
+                                      />{' '}
+                                      (
+                                      <span style={{color: verdict === 'dem' ? DEM : REP}}>
+                                        {verdict === 'dem' ? 'D' : 'R'} tilt
+                                      </span>
+                                      )
+                                    </>
+                                  )}
+                                </Text>
+                              </Table.Cell>
+                              {/* The plan's result: one cell beside all the elections. */}
+                              {index === 0 && (
+                                <Table.Cell
+                                  rowSpan={ftvOutcome.elections.length}
+                                  justify="center"
+                                  style={{
+                                    verticalAlign: 'middle',
+                                    boxShadow: 'inset 1px 0 var(--gray-a5)',
+                                  }}
+                                >
+                                  <Text size="4" weight="bold">
+                                    {ftvOutcome.passes ? 'PASS' : 'FAIL'}
+                                  </Text>
+                                </Table.Cell>
+                              )}
+                            </Table.Row>
+                          )
+                        )}
+                      </Table.Body>
+                    </Table.Root>
+                  </div>
+                  <Text size="2" mb="3" as="p">
+                    This is close enough <strong>{ftvOutcome.passCount} out of 4 times</strong>, so
+                    it {ftvOutcome.passes ? 'passes' : 'does not pass'} the test. (
+                    {FTV_ELECTIONS_NEEDED} out of 4 are needed to pass.)
+                  </Text>
+                </>
+              )}
+            </>
           )}
 
           {/* Proportionality */}
@@ -235,13 +595,14 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                 ) : (
                   '—'
                 )}{' '}
-                over these elections.
+                over the {n} recent statewide election{n !== 1 ? 's' : ''}.
               </Text>
               <Text size="2" weight="bold" mb="2" as="p">
                 Votes vs. Seats by Election (among the two major parties)
               </Text>
-              <Flex mb="2">
+              <Flex mb="2" gap="4" align="center" justify="between" wrap="wrap">
                 <PovSwitcher pov={pov} setPov={setPov} />
+                {electionSelector}
               </Flex>
               <div style={{width: 'fit-content', overflowX: 'auto', maxWidth: '100%'}}>
                 <Table.Root size="1" mb="3" variant="surface">
@@ -257,7 +618,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                         justify="center"
                         style={{color: povColor, width: '8ch'}}
                       >
-                        {pov === 'dem' ? 'Dem' : 'Repub'} Vote
+                        {pov === 'dem' ? 'D' : 'R'} Vote
                         <br />
                         Share
                       </Table.ColumnHeaderCell>
@@ -265,7 +626,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                         justify="center"
                         style={{color: povColor, width: '8ch'}}
                       >
-                        {pov === 'dem' ? 'Dem' : 'Repub'}
+                        {pov === 'dem' ? 'D>R' : 'R>D'}
                         <br />
                         Districts
                       </Table.ColumnHeaderCell>
@@ -273,7 +634,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                         justify="center"
                         style={{color: povColor, width: '8ch'}}
                       >
-                        {pov === 'dem' ? 'Dem' : 'Repub'} Seat
+                        {pov === 'dem' ? 'D' : 'R'} Seat
                         <br />
                         Share
                       </Table.ColumnHeaderCell>
@@ -283,7 +644,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
-                    {elections.map(key => {
+                    {tableElections.map(key => {
                       const seats = evaluation.seats?.[key];
                       const seatTotal = seats?.total ?? null;
                       const partySeatCount = seats?.[pov] ?? null;
@@ -314,12 +675,9 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                                     ? povBg((voteShare - 0.5) * 1.5)
                                     : NEUTRAL
                                   : undefined,
-                              ...ftvCellHighlight(isFtvHighlighted(key)),
                             }}
                           >
-                            <Text size="2">
-                              {voteShare != null ? `${(voteShare * 100).toFixed(1)}%` : '—'}
-                            </Text>
+                            <Text size="2">{formatShare(voteShare)}</Text>
                           </Table.Cell>
                           <Table.Cell justify="center">
                             <Text size="2">
@@ -337,19 +695,15 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                                       seatPct > 0.5 ? povBg((seatPct - 0.5) * 1.5) : NEUTRAL,
                                   }
                                 : {}),
-                              ...ftvCellHighlight(isFtvHighlighted(key)),
                             }}
                           >
-                            <Text size="2">
-                              {seatPct !== null ? `${(seatPct * 100).toFixed(1)}%` : '—'}
-                            </Text>
+                            <Text size="2">{formatShare(seatPct)}</Text>
                           </Table.Cell>
                           <Table.Cell
                             justify="center"
                             style={{
                               backgroundColor: scaledBg(rawDisp ?? undefined, METRIC_CUTOFF.disp),
                               color: scaledTextColor(rawDisp ?? undefined, METRIC_CUTOFF.disp),
-                              ...ftvCellHighlight(isFtvHighlighted(key)),
                             }}
                           >
                             <Text size="2">
@@ -367,150 +721,15 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
             </>
           )}
 
+          {/* Other Partisanship Metrics */}
           {n > 0 && (
             <>
               <Heading size="3" align="center" mb="2" mt="4">
-                Freedom-To-Vote Test
-              </Heading>
-              {ftvPassCount === null && (
-                <Text size="2" mb="3" as="p">
-                  Not enough recent Presidential and Senate election data is available to score this
-                  plan against the {ftvHelpTipTrigger}.
-                </Text>
-              )}
-              {ftvPassCount !== null && (
-                <>
-                  <Text size="2" mb="2" as="p">
-                    This plan <strong>{ftvOverallPass ? 'PASSES' : 'DOES NOT PASS'}</strong> the{' '}
-                    {ftvHelpTipTrigger} for partisan balance. To see why, we use{' '}
-                    <HoverTrigger
-                      onEnter={() => setFtvHover(true)}
-                      onLeave={() => setFtvHover(false)}
-                    >
-                      the last two Senate races and the last two Presidential races
-                    </HoverTrigger>{' '}
-                    as our test contests (
-                    {ftvElections.map((key, i) => (
-                      <Fragment key={key}>
-                        {i > 0 && (i === ftvElections.length - 1 ? ', and ' : ', ')}
-                        <HoverTrigger
-                          onEnter={() => setHoveredFtvKey(key)}
-                          onLeave={() => setHoveredFtvKey(null)}
-                        >
-                          {formatElectionKey(key)}
-                        </HoverTrigger>
-                      </Fragment>
-                    ))}
-                    ). We check if the seat share would have been proportional to the vote share in
-                    those contests, up to an allowed bound of <strong>{ftvBoundPhrase}</strong>.
-                  </Text>
-                  <div style={{width: 'fit-content', overflowX: 'auto', maxWidth: '100%'}}>
-                    <Table.Root size="1" mb="2" variant="surface">
-                      <Table.Header>
-                        <Table.Row>
-                          <Table.ColumnHeaderCell justify="center" />
-                          {ftvElections.map(key => (
-                            <Table.ColumnHeaderCell key={key} justify="center">
-                              <HoverTrigger
-                                onEnter={() => setHoveredFtvKey(key)}
-                                onLeave={() => setHoveredFtvKey(null)}
-                              >
-                                {formatElectionKey(key)}
-                              </HoverTrigger>
-                            </Table.ColumnHeaderCell>
-                          ))}
-                        </Table.Row>
-                      </Table.Header>
-                      <Table.Body>
-                        <Table.Row>
-                          <Table.Cell>
-                            <Text size="2" weight="bold">
-                              {pov === 'dem' ? 'D' : 'R'} vote share
-                            </Text>
-                          </Table.Cell>
-                          {ftvElections.map(key => (
-                            <Table.Cell key={key} justify="center">
-                              <Text size="2">
-                                {povVoteShare(key) !== null
-                                  ? `${(povVoteShare(key)! * 100).toFixed(1)}%`
-                                  : '—'}
-                              </Text>
-                            </Table.Cell>
-                          ))}
-                        </Table.Row>
-                        <Table.Row>
-                          <Table.Cell>
-                            <Text size="2" weight="bold">
-                              {pov === 'dem' ? 'D' : 'R'} seat share
-                            </Text>
-                          </Table.Cell>
-                          {ftvElections.map(key => (
-                            <Table.Cell key={key} justify="center">
-                              <Text size="2">
-                                {povSeatShare(key) !== null
-                                  ? `${(povSeatShare(key)! * 100).toFixed(1)}%`
-                                  : '—'}
-                              </Text>
-                            </Table.Cell>
-                          ))}
-                        </Table.Row>
-                        <Table.Row>
-                          <Table.Cell>
-                            <Text size="2" weight="bold">
-                              Close enough?
-                            </Text>
-                          </Table.Cell>
-                          {ftvElections.map(key => {
-                            const verdict = ftvVerdict(key);
-                            return (
-                              <Table.Cell key={key} justify="center">
-                                <Text
-                                  size="2"
-                                  style={{
-                                    color:
-                                      verdict === 'dem'
-                                        ? DEM
-                                        : verdict === 'rep'
-                                          ? REP
-                                          : 'var(--green-9)',
-                                  }}
-                                >
-                                  {verdict === 'pass'
-                                    ? '✓'
-                                    : verdict === 'dem'
-                                      ? 'Dem tilt'
-                                      : verdict === 'rep'
-                                        ? 'Repub tilt'
-                                        : '—'}
-                                </Text>
-                              </Table.Cell>
-                            );
-                          })}
-                        </Table.Row>
-                      </Table.Body>
-                    </Table.Root>
-                  </div>
-                  <Text size="2" mb="3" as="p">
-                    This is close enough{' '}
-                    <HoverTrigger
-                      bold
-                      onEnter={() => setFtvPassHover(true)}
-                      onLeave={() => setFtvPassHover(false)}
-                    >
-                      {ftvPassCount} out of 4 times
-                    </HoverTrigger>
-                    , so it {ftvOverallPass ? 'passes' : 'does not pass'} the test. (3 out of 4 are
-                    needed to pass.)
-                  </Text>
-                </>
-              )}
-
-              {/* Other Partisanship Metrics */}
-              <Heading size="3" align="center" mb="2" mt="4">
                 Other Partisanship Metrics
               </Heading>
-              <Flex mb="2">
+              <Flex mb="2" gap="4" align="center" justify="between" wrap="wrap">
                 <PovSwitcher pov={pov} setPov={setPov} />
+                {electionSelector}
               </Flex>
               <div style={{overflowX: 'auto', maxWidth: '100%', width: 'fit-content'}}>
                 <Table.Root
@@ -530,9 +749,32 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                         tionality
                       </Table.ColumnHeaderCell>
                       <Table.ColumnHeaderCell justify="center" style={{width: '9ch'}}>
-                        Efficiency
-                        <br />
-                        Gap
+                        <HoverCard.Root openDelay={ELECTION_LIST_OPEN_DELAY_MS} closeDelay={0}>
+                          <HoverCard.Trigger>
+                            <button
+                              type="button"
+                              style={{...HOVER_BTN_STYLE, fontWeight: 'bold', color: 'inherit'}}
+                            >
+                              Efficiency
+                              <br />
+                              Gap
+                            </button>
+                          </HoverCard.Trigger>
+                          <HoverCard.Content size="1" maxWidth="340px">
+                            <Text size="2" as="p" mb="2">
+                              This is the standard efficiency gap. It counts wasted votes district
+                              by district: votes for the losing party, and the winner&apos;s votes
+                              beyond the majority needed to win. The gap is the difference between
+                              the two parties&apos; wasted votes, as a share of all votes.
+                            </Text>
+                            <Text size="2" as="p">
+                              The Freedom-To-Vote Test above uses the simplified efficiency gap:
+                              seat share minus a target of 50% + 2 × (vote share − 50%), which needs
+                              only statewide totals. The two agree when every district casts the
+                              same number of votes, and differ as turnout varies between districts.
+                            </Text>
+                          </HoverCard.Content>
+                        </HoverCard.Root>
                       </Table.ColumnHeaderCell>
                       <Table.ColumnHeaderCell justify="center" style={{width: '9ch'}}>
                         Mean
@@ -552,7 +794,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
-                    {elections.map(key => (
+                    {tableElections.map(key => (
                       <Table.Row key={key}>
                         <Table.Cell justify="center">
                           <Text size="2" weight="bold">
@@ -570,7 +812,6 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                               evaluation.disproportionality?.[key],
                               METRIC_CUTOFF.disp
                             ),
-                            ...ftvCellHighlight(isFtvHighlighted(key)),
                           }}
                         >
                           <Text size="2">
@@ -670,22 +911,11 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
               </Heading>
               <Text size="2" mb="3" as="p">
                 A district is considered <strong>competitive</strong> in a particular vote pattern
-                if it&apos;s close to 50-50 within the major parties — more specifically, if its
-                vote shares deviate from even by an amount within{' '}
-                <Select.Root value={competitiveBand} onValueChange={setCompetitiveBand} size="1">
-                  <Select.Trigger />
-                  <Select.Content>
-                    <Select.Item value="2">±2 points</Select.Item>
-                    <Select.Item value="3">±3 points</Select.Item>
-                    <Select.Item value="5">±5 points</Select.Item>
-                    <Select.Item value="7">±7 points</Select.Item>
-                    <Select.Item value="10">±10 points</Select.Item>
-                  </Select.Content>
-                </Select.Root>
-                . We call a district a <strong>swing</strong> district if each major party won it at
-                least once over the elections in our dataset. If it was always won by the same party
-                across those contests, we label it as <strong>Dem Sweep</strong> or{' '}
-                <strong>Repub Sweep</strong>.
+                if it&apos;s close to 50-50 within the major parties (you may select the threshold
+                for closeness below). We call a district a <strong>swing</strong> district if each
+                major party won it at least once over the elections in our dataset. If it was always
+                won by the same party across those contests, we label it as <strong>D Sweep</strong>{' '}
+                or <strong>R Sweep</strong>.
               </Text>
               <div style={{width: 'fit-content'}}>
                 <Table.Root size="1" variant="surface">
@@ -699,58 +929,71 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                           {nElectionsAnalyzed}
                         </Text>
                       </Table.Cell>
+                      <Table.Cell />
                     </Table.Row>
                     <Table.Row>
                       <Table.Cell justify="center">
                         <Text size="2">Competitive contests</Text>
                       </Table.Cell>
                       <Table.Cell justify="center">
-                        <Text size="2" weight="bold">
+                        <Text size="2" weight="bold" wrap="nowrap">
                           {nCompetitiveContests} / {contestDemVoteShares.length}
                         </Text>
                       </Table.Cell>
+                      <Table.Cell>
+                        <Flex align="center" gap="1">
+                          <Text size="1" color="gray">
+                            Threshold
+                          </Text>
+                          <Select.Root
+                            value={competitiveBand}
+                            onValueChange={setCompetitiveBand}
+                            size="1"
+                          >
+                            <Select.Trigger aria-label="Threshold" />
+                            <Select.Content>
+                              <Select.Item value="2">±2 points</Select.Item>
+                              <Select.Item value="3">±3 points</Select.Item>
+                              <Select.Item value="5">±5 points</Select.Item>
+                              <Select.Item value="7">±7 points</Select.Item>
+                              <Select.Item value="10">±10 points</Select.Item>
+                            </Select.Content>
+                          </Select.Root>
+                        </Flex>
+                      </Table.Cell>
                     </Table.Row>
-                    <Table.Row
-                      tabIndex={0}
-                      style={{cursor: 'default'}}
-                      {...hoverHandlers(() => onDistrictEnter(swingDistricts), onDistrictLeave)}
-                    >
+                    <Table.Row>
                       <Table.Cell justify="center">
                         <Text size="2">Swing districts</Text>
                       </Table.Cell>
                       <Table.Cell justify="center">
-                        <Text size="2" style={{...HOVER_BTN_STYLE, fontWeight: 'bold'}}>
+                        <Text size="2" weight="bold" wrap="nowrap">
                           {swingDistricts.length} / {nDistrictsTotal}
                         </Text>
                       </Table.Cell>
+                      {highlightCell(swingDistricts, 'Swing districts')}
                     </Table.Row>
-                    <Table.Row
-                      tabIndex={0}
-                      style={{cursor: 'default'}}
-                      {...hoverHandlers(() => onDistrictEnter(demSweepDistricts), onDistrictLeave)}
-                    >
+                    <Table.Row>
                       <Table.Cell justify="center">
-                        <Text size="2">Dem Sweep districts</Text>
+                        <Text size="2">D Sweep districts</Text>
                       </Table.Cell>
                       <Table.Cell justify="center">
-                        <Text size="2" style={{...HOVER_BTN_STYLE, fontWeight: 'bold'}}>
+                        <Text size="2" weight="bold" wrap="nowrap">
                           {demSweepDistricts.length} / {nDistrictsTotal}
                         </Text>
                       </Table.Cell>
+                      {highlightCell(demSweepDistricts, 'D Sweep districts')}
                     </Table.Row>
-                    <Table.Row
-                      tabIndex={0}
-                      style={{cursor: 'default'}}
-                      {...hoverHandlers(() => onDistrictEnter(repSweepDistricts), onDistrictLeave)}
-                    >
+                    <Table.Row>
                       <Table.Cell justify="center">
-                        <Text size="2">Repub sweep districts</Text>
+                        <Text size="2">R Sweep districts</Text>
                       </Table.Cell>
                       <Table.Cell justify="center">
-                        <Text size="2" style={{...HOVER_BTN_STYLE, fontWeight: 'bold'}}>
+                        <Text size="2" weight="bold" wrap="nowrap">
                           {repSweepDistricts.length} / {nDistrictsTotal}
                         </Text>
                       </Table.Cell>
+                      {highlightCell(repSweepDistricts, 'R Sweep districts')}
                     </Table.Row>
                   </Table.Body>
                 </Table.Root>

@@ -10,6 +10,7 @@ export const putUpdateDocument = async ({
   map_type,
   metadata,
   comments,
+  include_contiguity,
 }: AssignmentsCreate) => {
   return await putMsgpack<AssignmentsCreate, AssignmentsCreateResponse>('assignments', {
     assignments,
@@ -22,7 +23,11 @@ export const putUpdateDocument = async ({
       num_districts: metadata?.num_districts ?? null,
       num_communities: metadata?.num_communities ?? null,
       community_metadata_list: metadata?.community_metadata_list ?? null,
+      zone_aliases: metadata?.zone_aliases ?? null,
+      zone_order: metadata?.zone_order ?? null,
     },
     comments: comments ?? null,
+    // Only when asked: a save without it is the request it always was.
+    ...(include_contiguity && {include_contiguity: true}),
   });
 };

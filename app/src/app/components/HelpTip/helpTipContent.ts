@@ -75,8 +75,13 @@ export const helpTipContent = {
     linkSuffix: 'on painting by county',
   },
   // No video for this one yet — text-only, unlike the other brush tips.
+  tuningView: {
+    title: 'Tuning view',
+    text: "Once districts are close to ideal, the bars look alike. The tuning view replaces each bar with the district's exact population, its deviation, and whether it is contiguous, and turns on population numbers on the map.",
+  },
+  // No video for this one yet — text-only, unlike the other brush tips.
   showPopulationTooltip: {
-    title: 'Show population of paintable areas',
+    title: 'Show population tooltip',
     text: "Shows the total population of areas the brush can paint. Forbid paint-over areas or locked districts aren't counted.",
     guideAnchor: 'drawing-the-districts',
   },
@@ -114,6 +119,10 @@ export const helpTipContent = {
     videoFile: 'lock_district.webm',
     guideAnchor: 'population',
   },
+  districtFocus: {
+    title: 'Focusing districts',
+    text: 'Focus: mark districts to work on together. Choose Show focused districts to narrow the district tables to them.',
+  },
   idealPopulation: {
     title: 'Ideal population',
     text: 'The ideal population is the total population divided by the number of districts. Each district should be as close to this number as possible so everyone has equal representation.',
@@ -129,7 +138,7 @@ export const helpTipContent = {
   },
   maxDeviation: {
     title: 'Maximum deviation',
-    text: 'The maximum deviation is the largest deviation from the ideal population. You can use either a percentage of the ideal population, or a fixed number of people.',
+    text: 'The maximum deviation is the largest deviation from the ideal population, shown as a number of people and as a percentage of the ideal population.',
   },
   // Stacked layout's Demographics accordion combines the Map Layers and Stats
   // tabs' content into one section, and keeps the original panel clip (which
@@ -206,7 +215,7 @@ export const helpTipContent = {
   },
   mapActions: {
     title: 'Map actions',
-    text: 'Share a link to your map, or export it as a CSV, GeoJSON, Shapefile, or JSON.',
+    text: 'Share a link to your map, export it as a CSV, GeoJSON, Shapefile, or JSON, or customize district colors.',
     videoFiles: ['share_map.webm', 'export.webm'],
     guideAnchor: 'saving-sharing-importing-and-exporting',
   },
@@ -216,13 +225,13 @@ export const helpTipContent = {
     videoFiles: ['view_mode.webm', 'evaluation_mode.webm'],
     guideAnchor: 'map-modes',
   },
+  freedomToVoteTest: {
+    title: 'Freedom-to-Vote test',
+    text: 'From the Freedom to Vote Act, first introduced in 2021 (S.2747, 117th Congress) and proposed again in S.2344 and H.R.11 (118th Congress, 2023). In each of the two most recent Presidential elections and the two most recent Senate elections, the test measures a party\'s advantage as its seat share minus a target seat share set by its statewide vote share. A plan passes when the advantage stays within max(7%, 1/number of seats) in at least three of the four elections. The bill names the simplified efficiency gap as a measure, (seat share − 50%) − 2 × (vote share − 50%), and excludes strict proportionality, seat share − vote share. This panel offers both targets, Proportionality and Efficiency gap, and a choice of thresholds. See Duchin & Schoenbach, "Redistricting for Proportionality" (2022).',
+  },
   // No video for either of these — they're live status indicators, not features to
   // demo, so `text` is always supplied via HelpTip's override prop instead of this
   // fallback (kept only so the entry satisfies HelpTipEntry's required `text`).
-  freedomToVoteTest: {
-    title: 'Freedom-to-Vote test',
-    text: 'Proposed in the Freedom to Vote Act (S.2747, 117th Congress, 2021). See Duchin & Schoenbach, "Redistricting for Proportionality" (2022). It tests whether a plan\'s seat share is reliably proportional to its vote share (specifically, whether absolute disproportionality stays within max(7%, 1/number of seats)) among the two most recent Presidential elections and two most recent Senate elections.',
-  },
   saveStatus: {
     title: 'Autosave',
     text: 'Autosave is on: changes save automatically after 30 seconds of inactivity.',

@@ -19,9 +19,9 @@ export const paintFunctionFor = (paintBy: PaintBy | undefined): PaintEventHandle
 
 /**
  * Switch what the brush paints (the Paint by control). Leaving Blocks exits
- * block view; Counties releases a paint mask (county-brush features carry no
- * geometry for the mask's geometric filter) and shows only the county lines;
- * an overlay area shows only its layer, so its areas show and can be hit. Re-applying the active tool lets
+ * block view; Counties shows only the county lines (a paint mask stays: the
+ * county brush keeps to its units, see getFeaturesIntersectingCounties); an
+ * overlay area shows only its layer, so its areas show and can be hit. Re-applying the active tool lets
  * setActiveTool arm (or drop) picking a unit to break for Blocks.
  */
 export const setPaintBy = (paintBy: PaintBy) => {
@@ -29,10 +29,7 @@ export const setPaintBy = (paintBy: PaintBy) => {
   if (paintBy !== 'blocks' && captiveIds.size) exitBlockView();
   const overlays = useOverlayStore.getState();
   // Painting whole areas shows only those areas' outlines (plus the mask's).
-  if (paintBy === 'counties') {
-    overlays.clearPaintConstraint();
-    overlays.showOnlyLayer(null, true);
-  }
+  if (paintBy === 'counties') overlays.showOnlyLayer(null, true);
   const overlayId = overlayIdOf(paintBy);
   const overlayName = overlayId && getOverlayName(overlayId);
   if (overlayName) overlays.showOnlyLayer(overlayName, false);

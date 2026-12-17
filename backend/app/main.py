@@ -10,6 +10,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, Response
 from typing import Annotated, Any, Literal
 import anyio
+import json
 import msgpack
 import psutil
 import time
@@ -37,6 +38,12 @@ from app.assignments import (
     duplicate_document_assignments,
     duplicate_document_community_assignments,
     batch_insert_assignments,
+    parse_assignment_pairs,
+    diff_district_assignments,
+    write_district_assignments,
+    assignments_count_and_hash,
+    find_shatter_problems,
+    MAX_REPORTED_PROBLEMS,
     DuplicateGeoIdError,
 )
 from app.core.db import get_session
@@ -80,6 +87,8 @@ from app.submissions.models import (
     SubmissionStatus,
 )
 import app.thumbnails.main as thumbnails
+from app.stats_refresh import start_nightly_stats_refresh
+from app.maintenance import MaintenanceMiddleware, start_maintenance_poller
 from app.models import (
     Assignments,
     ColorsSetResult,
@@ -99,6 +108,9 @@ from app.models import (
     MapGroup,
     AssignmentsCreate,
     NumDistrictsSetResult,
+    check_zone_labels_for_plan,
+    validate_zone_order,
+    MAX_NUM_DISTRICTS,
 )
 from pydantic_geojson import FeatureModel, PolygonModel
 from pydantic import BaseModel, ValidationError
@@ -119,6 +131,7 @@ from app.evaluation.context import (
     elections_from_columns,
     demographic_columns_from_columns,
 )
+from app.evaluation.dual_graph import DualLevelGraph
 from app.evaluation.graph_loader import get_graph
 from contextlib import asynccontextmanager
 from fiona.transform import transform
@@ -130,11 +143,20 @@ from ._sanitize import (
     _validate_community_save_payload,
 )
 
+
+def _traces_sampler(context: dict) -> float:
+    # Every open tab polls site settings once a minute; tracing those would
+    # drown out the rest.
+    if context.get("asgi_scope", {}).get("path") == "/api/cms/site_settings":
+        return 0
+    return settings.SENTRY_TRACES_SAMPLE_RATE
+
+
 if settings.ENVIRONMENT in ("production", "qa"):
     sentry_sdk.init(
         dsn="https://b14aae02017e3a9c425de4b22af7dd0c@o4507623009091584.ingest.us.sentry.io/4507623009746944",
-        traces_sample_rate=settings.SENTRY_TRACES_SAMPLE_RATE,
-        # relative to traces_sample_rate, so one knob scales both
+        traces_sampler=_traces_sampler,
+        # relative to the traced rate, so one knob scales both
         profiles_sample_rate=1.0,
         environment=settings.ENVIRONMENT.value,
     )
@@ -146,6 +168,10 @@ async def lifespan(app: FastAPI):
     # (60 per worker process, app/core/db.py). Needs a running event loop,
     # hence lifespan.
     anyio.to_thread.current_default_thread_limiter().total_tokens = 80
+    # Publishes stale district stats overnight for plans nobody is editing
+    # (app/stats_refresh.py); a no-op without S3.
+    start_nightly_stats_refresh()
+    start_maintenance_poller()
     yield
 
 
@@ -161,6 +187,9 @@ logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 VERBOSE_LOGGING = settings.VERBOSE_LOGGING
 
+
+# Added before CORS so CORS wraps it and browsers can read the 503.
+app.add_middleware(MaintenanceMiddleware)
 
 # Set all CORS enabled origins
 if settings.BACKEND_CORS_ORIGINS or settings.BACKEND_CORS_ORIGIN_REGEX:
@@ -362,7 +391,6 @@ def get_document_evaluation(
 )
 def create_document(
     data: DocumentCreate,
-    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
 ):
     # Get DistrictrMap to inherit num_districts and other fields
@@ -394,6 +422,25 @@ def create_document(
         if copied_document.map_type == "community":
             num_communities = copied_document.num_communities
             community_metadata_list = copied_document.community_metadata_list
+
+    # "Make a copy" sends the source's labels and order; check them like
+    # PUT /api/assignments does, since DocumentMetadata reads them leniently.
+    if data.metadata is not None and (
+        data.metadata.zone_aliases is not None or data.metadata.zone_order is not None
+    ):
+        try:
+            validate_zone_order(data.metadata.zone_order)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            )
+        problem = check_zone_labels_for_plan(
+            data.metadata.zone_aliases, data.metadata.zone_order, num_districts or 0
+        )
+        if problem:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=problem
+            )
 
     document_type = data.document_type or (
         copied_document.document_type if copied_document is not None else None
@@ -700,13 +747,6 @@ def create_document(
 
     session.commit()
 
-    if doc.public_id and (total_assignments > 0 or copied_document is not None):
-        background_tasks.add_task(
-            publish_district_stats_to_s3,
-            document_id=document_id,
-            public_id=doc.public_id,
-        )
-
     doc_dict = dict(doc._mapping)
     doc_dict["skipped_geo_ids"] = skipped_geo_ids
     doc_dict["zone_label_remapping"] = zone_label_remapping
@@ -714,9 +754,53 @@ def create_document(
     return doc_dict
 
 
+def _graph_for_shatter_check(
+    session: Session, document_id: str
+) -> DualLevelGraph | None:
+    """The map's graph for _reject_shatter_problems, or None (with a warning)
+    when it can't be loaded: saving must not depend on it. Called before the
+    save takes the document's row lock, because a cold load can take seconds."""
+    gerrydb_table_name = session.exec(
+        select(DistrictrMap.gerrydb_table_name)
+        .join(
+            Document,
+            col(Document.districtr_map_slug) == col(DistrictrMap.districtr_map_slug),
+        )
+        .where(Document.document_id == document_id)
+    ).one()
+    try:
+        return get_graph(gerrydb_table_name)
+    except HTTPException:
+        logger.warning(
+            "Graph %s unavailable; saving without the shatter check", gerrydb_table_name
+        )
+        return None
+
+
+def _reject_shatter_problems(
+    G: DualLevelGraph,
+    changed: list[str],
+    plan: dict[str, int | None],
+) -> None:
+    """422 if the save breaks the shattered-parent contract in the parents it
+    touches (see find_shatter_problems). Runs before anything is written."""
+    problems = find_shatter_problems(G, changed, plan)
+    if problems:
+        shown = problems[:MAX_REPORTED_PROBLEMS]
+        more = len(problems) - len(shown)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Not saved: this map's broken-up districts don't match their blocks ("
+                + "; ".join(shown)
+                + (f"; and {more} more" if more else "")
+                + "). Reload the map to check and repair them."
+            ),
+        )
+
+
 def _sync_update_assignments(
     data: AssignmentsCreate,
-    background_tasks: BackgroundTasks,
     session: Session,
 ) -> dict:
     """Sync core of update_assignments, run in the threadpool by its async wrapper."""
@@ -745,6 +829,41 @@ def _sync_update_assignments(
         )
 
     is_community_map = actual_is_community
+
+    # District labels and panel order must fit the plan's district count: the
+    # one this request sets, or the stored one. Checked before anything writes.
+    if data.metadata is not None and (
+        data.metadata.zone_aliases is not None or data.metadata.zone_order is not None
+    ):
+        # Bounded before the check below, which loops over every district; the
+        # count's own update further down checks it again.
+        if data.metadata.num_districts is not None and not (
+            2 <= data.metadata.num_districts <= MAX_NUM_DISTRICTS
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Number of districts must be at least 2 and at most {MAX_NUM_DISTRICTS}",
+            )
+        num_districts = (
+            data.metadata.num_districts
+            or session.exec(
+                select(coalesce(Document.num_districts, DistrictrMap.num_districts))
+                .join(
+                    DistrictrMap,
+                    col(Document.districtr_map_slug)
+                    == col(DistrictrMap.districtr_map_slug),
+                )
+                .where(Document.document_id == document_id)
+            ).one_or_none()
+        )
+        problem = check_zone_labels_for_plan(
+            data.metadata.zone_aliases, data.metadata.zone_order, num_districts or 0
+        )
+        if problem:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=problem
+            )
+
     assignment_table = (
         "document.community_assignments" if is_community_map else "document.assignments"
     )
@@ -787,8 +906,17 @@ def _sync_update_assignments(
                 f"validated_metadata={'present' if validated_community_metadata else 'None'}"
             )
 
+    shatter_graph = (
+        None if is_community_map else _graph_for_shatter_check(session, document_id)
+    )
+
+    # FOR UPDATE: saves to one document run one at a time, so the diff below
+    # (which picks the district_unions rows to evict) is against the version the
+    # conflict check passed.
     db_last_updated_at = session.exec(
-        select(Document.updated_at).where(Document.document_id == document_id)
+        select(Document.updated_at)
+        .where(Document.document_id == document_id)
+        .with_for_update()
     ).one_or_none()
 
     if (
@@ -809,107 +937,105 @@ def _sync_update_assignments(
     # true no-op requests (which would otherwise break optimistic concurrency for
     # other clients).
     mutated = False
-
-    # Snapshot pre-existing district-mode assignments to compute which zones
-    # changed, so only those rows are evicted from district_unions rather than
-    # wiping the whole document's cache. Community maps don't feed district_unions.
-    diff_load_id: str | None = None
+    inserted_count = 0
+    # Zones whose membership changed; only their district_unions rows are
+    # evicted below. Community maps don't feed district_unions.
+    dirty_zones: set[int] = set()
     if not is_community_map:
-        diff_load_id, _ = str(uuid4()).split("-", maxsplit=1)
-        old_snapshot_table = f"old_assignments_{diff_load_id}"
-        session.connection().execute(
-            text(
-                f"CREATE TEMP TABLE {old_snapshot_table} "
-                f"(geo_id TEXT, zone INT) ON COMMIT DROP"
+        try:
+            plan = parse_assignment_pairs(assignments)
+        except DuplicateGeoIdError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Duplicate geo_id in assignments: {e}",
             )
-        )
-        session.connection().execute(
-            text(
-                f"INSERT INTO {old_snapshot_table} (geo_id, zone) "
-                f"SELECT geo_id, zone FROM {assignment_table} "
-                f"WHERE document_id = :document_id"
-            ),
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        changed, dirty_zones = diff_district_assignments(session, document_id, plan)
+        mutated = bool(changed)
+        if changed:
+            if shatter_graph is not None:
+                _reject_shatter_problems(shatter_graph, changed, plan)
+            write_district_assignments(session, document_id, plan)
+    else:
+        # The assignments field is always a full replacement set:
+        #   [] means "delete all assignments" (user cleared everything)
+        #   [...] means "replace with these assignments"
+        # Always DELETE existing rows, then INSERT new ones if any.
+        delete_result = session.connection().execute(
+            text(f"DELETE FROM {assignment_table} WHERE document_id = :document_id"),
             {"document_id": document_id},
         )
-
-    # The assignments field is always a full replacement set:
-    #   [] means "delete all assignments" (user cleared everything)
-    #   [...] means "replace with these assignments"
-    # Always DELETE existing rows, then INSERT new ones if any.
-    delete_result = session.connection().execute(
-        text(f"DELETE FROM {assignment_table} WHERE document_id = :document_id"),
-        {"document_id": document_id},
-    )
-    if delete_result.rowcount and delete_result.rowcount > 0:
-        mutated = True
-    inserted_count = 0
-    has_assignments = len(assignments) > 0
-    if has_assignments:
-        # For community maps, build the set of valid community_ids so we can reject
-        # orphan-producing writes before they hit the table. 0 is the "unassigned"
-        # sentinel; positive ids must exist in the effective metadata list. Skip the
-        # check entirely when no metadata has been established yet (either in this
-        # request or previously persisted) — that's the bootstrap path where the UI
-        # writes assignments before the metadata save lands.
-        valid_community_ids: set[int] | None = None
-        if is_community_map:
-            if validated_community_metadata is not None:
-                effective_metadata = validated_community_metadata
-            else:
-                effective_metadata = _load_existing_community_metadata(
-                    session, document_id
-                )
-            if effective_metadata:
-                valid_community_ids = {c.id for c in effective_metadata} | {0}
-
-        load_id, _ = str(uuid4()).split("-", maxsplit=1)
-        temp_table_name = f"temp_assignments_{load_id}"
-        session.connection().execute(
-            text(
-                f"CREATE TEMP TABLE {temp_table_name} (document_id UUID, geo_id TEXT, zone INT) ON COMMIT DROP"
-            )
-        )
-
-        cursor = session.connection().connection.cursor()
-        with cursor.copy(
-            f"COPY {temp_table_name} (document_id, geo_id, zone) FROM STDIN"
-        ) as copy:
-            for assignment in assignments:
-                geo_id = assignment[0]
-                zone_val = assignment[1] if len(assignment) > 1 else None
-                if is_community_map and zone_val is None:
-                    zone_val = 0
-                if (
-                    valid_community_ids is not None
-                    and zone_val not in valid_community_ids
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=(
-                            f"Assignment references unknown community_id {zone_val!r}; "
-                            "it is not in the document's community metadata list."
-                        ),
-                    )
-                copy.write_row([document_id, geo_id, zone_val])
-
-        inserted_count = (
-            session.connection()
-            .execute(
-                text(f"""
-            INSERT INTO {assignment_table} (document_id, geo_id, {assignment_column})
-            SELECT document_id, geo_id, zone
-            FROM {temp_table_name}
-            """),
-            )
-            .rowcount
-        )
-        if inserted_count and inserted_count > 0:
+        if delete_result.rowcount and delete_result.rowcount > 0:
             mutated = True
-        if VERBOSE_LOGGING:
-            logger.info(
-                f"Inserted {inserted_count} {'community' if is_community_map else ''} "
-                f"assignments to document {document_id}"
+        inserted_count = 0
+        has_assignments = len(assignments) > 0
+        if has_assignments:
+            # For community maps, build the set of valid community_ids so we can reject
+            # orphan-producing writes before they hit the table. 0 is the "unassigned"
+            # sentinel; positive ids must exist in the effective metadata list. Skip the
+            # check entirely when no metadata has been established yet (either in this
+            # request or previously persisted) — that's the bootstrap path where the UI
+            # writes assignments before the metadata save lands.
+            valid_community_ids: set[int] | None = None
+            if is_community_map:
+                if validated_community_metadata is not None:
+                    effective_metadata = validated_community_metadata
+                else:
+                    effective_metadata = _load_existing_community_metadata(
+                        session, document_id
+                    )
+                if effective_metadata:
+                    valid_community_ids = {c.id for c in effective_metadata} | {0}
+
+            load_id, _ = str(uuid4()).split("-", maxsplit=1)
+            temp_table_name = f"temp_assignments_{load_id}"
+            session.connection().execute(
+                text(
+                    f"CREATE TEMP TABLE {temp_table_name} (document_id UUID, geo_id TEXT, zone INT) ON COMMIT DROP"
+                )
             )
+
+            cursor = session.connection().connection.cursor()
+            with cursor.copy(
+                f"COPY {temp_table_name} (document_id, geo_id, zone) FROM STDIN"
+            ) as copy:
+                for assignment in assignments:
+                    geo_id = assignment[0]
+                    zone_val = assignment[1] if len(assignment) > 1 else None
+                    if is_community_map and zone_val is None:
+                        zone_val = 0
+                    if (
+                        valid_community_ids is not None
+                        and zone_val not in valid_community_ids
+                    ):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"Assignment references unknown community_id {zone_val!r}; "
+                                "it is not in the document's community metadata list."
+                            ),
+                        )
+                    copy.write_row([document_id, geo_id, zone_val])
+
+            inserted_count = (
+                session.connection()
+                .execute(
+                    text(f"""
+                INSERT INTO {assignment_table} (document_id, geo_id, {assignment_column})
+                SELECT document_id, geo_id, zone
+                FROM {temp_table_name}
+                """),
+                )
+                .rowcount
+            )
+            if inserted_count and inserted_count > 0:
+                mutated = True
+            if VERBOSE_LOGGING:
+                logger.info(
+                    f"Inserted {inserted_count} {'community' if is_community_map else ''} "
+                    f"assignments to document {document_id}"
+                )
 
     if data.metadata is not None:
         if data.metadata.num_districts is not None:
@@ -929,10 +1055,10 @@ def _sync_update_assignments(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Number of districts is not modifiable for this map",
                 )
-            if data.metadata.num_districts < 2 or data.metadata.num_districts > 538:
+            if not 2 <= data.metadata.num_districts <= MAX_NUM_DISTRICTS:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Number of districts must be at least 2 and at most 538",
+                    detail=f"Number of districts must be at least 2 and at most {MAX_NUM_DISTRICTS}",
                 )
             stmt = text("""UPDATE document.document
                 SET num_districts = :num_districts
@@ -998,11 +1124,36 @@ def _sync_update_assignments(
                 stmt,
             )
 
+        # District labels and panel order live in map_metadata; null leaves each
+        # as stored. A key-level merge, so other map_metadata fields stay.
+        map_metadata_patch = {
+            key: value
+            for key, value in (
+                ("zone_aliases", data.metadata.zone_aliases),
+                ("zone_order", data.metadata.zone_order),
+            )
+            if value is not None
+        }
+        if map_metadata_patch:
+            stmt = text("""UPDATE document.document
+                SET map_metadata = (
+                    COALESCE(map_metadata::jsonb, '{}'::jsonb) || CAST(:patch AS jsonb)
+                )::json
+                WHERE document_id = :document_id""").bindparams(
+                bindparam(key="document_id", type_=UUIDType),
+            )
+            session.connection().execute(
+                stmt,
+                {"document_id": document_id, "patch": json.dumps(map_metadata_patch)},
+            )
+
     if data.metadata is not None and (
         data.metadata.num_districts is not None
         or data.metadata.color_scheme is not None
         or data.metadata.num_communities is not None
         or data.metadata.community_metadata_list is not None
+        or data.metadata.zone_aliases is not None
+        or data.metadata.zone_order is not None
     ):
         mutated = True
 
@@ -1027,47 +1178,18 @@ def _sync_update_assignments(
         # The sync always hits the DB (delete/insert/update), so count it.
         mutated = True
 
-    dirty_zones: list[int] = []
-    if diff_load_id is not None:
-        old_snapshot_table = f"old_assignments_{diff_load_id}"
-        dirty_rows = (
-            session.connection()
-            .execute(
-                text(
-                    f"""
-                SELECT DISTINCT z FROM (
-                    SELECT o.zone AS z
-                    FROM {old_snapshot_table} o
-                    LEFT JOIN {assignment_table} n
-                        ON n.document_id = :document_id AND n.geo_id = o.geo_id
-                    WHERE n.zone IS DISTINCT FROM o.zone
-                    UNION
-                    SELECT n.zone AS z
-                    FROM {assignment_table} n
-                    LEFT JOIN {old_snapshot_table} o ON o.geo_id = n.geo_id
-                    WHERE n.document_id = :document_id
-                      AND n.zone IS DISTINCT FROM o.zone
-                ) d
-                WHERE z IS NOT NULL
-                """
-                ),
-                {"document_id": document_id},
-            )
-            .all()
+    if dirty_zones:
+        # Always include zone IS NULL (the unassigned row): its demographic
+        # totals are derived from all assigned zones, so any zone change
+        # invalidates it.
+        session.connection().execute(
+            text(
+                "DELETE FROM document.district_unions "
+                "WHERE document_id = :document_id "
+                "AND (zone = ANY(:dirty) OR zone IS NULL)"
+            ),
+            {"document_id": document_id, "dirty": sorted(dirty_zones)},
         )
-        dirty_zones = [int(r[0]) for r in dirty_rows]
-        if dirty_zones:
-            # Always include zone IS NULL (the unassigned row): its demographic
-            # totals are derived from all assigned zones, so any zone change
-            # invalidates it.
-            session.connection().execute(
-                text(
-                    "DELETE FROM document.district_unions "
-                    "WHERE document_id = :document_id "
-                    "AND (zone = ANY(:dirty) OR zone IS NULL)"
-                ),
-                {"document_id": document_id, "dirty": dirty_zones},
-            )
 
     if mutated:
         updated_at = update_timestamp(session, document_id)
@@ -1089,28 +1211,45 @@ def _sync_update_assignments(
             ),
             {"document_id": document_id},
         )
-    public_id = session.exec(
-        select(Document.public_id).where(Document.document_id == document_id)
-    ).one_or_none()
-    session.commit()
-    if mutated and not is_community_map and public_id is not None:
-        background_tasks.add_task(
-            publish_district_stats_to_s3,
-            document_id=document_id,
-            public_id=public_id,
+    response: dict[str, Any] = {"updated_at": updated_at}
+    if is_community_map:
+        response["assignments_inserted"] = inserted_count
+    else:
+        # The client compares the hash with its own to confirm the save without
+        # downloading the plan. Read before commit: the document row lock keeps
+        # another save from landing in between.
+        response["assignments_inserted"], response["assignments_hash"] = (
+            assignments_count_and_hash(session, document_id)
         )
+    session.commit()
+    # After the commit, so the row lock isn't held for it. Counted from the
+    # plan just written, as GET /api/document/{id}/contiguity counts it. The
+    # save has landed, so nothing here may fail it: without a graph, or if
+    # the count raises, the field is left out.
+    if data.include_contiguity:
+        if is_community_map or shatter_graph is None:
+            logger.info(
+                "Save of %s asked for contiguity; none without a district graph",
+                document_id,
+            )
+        else:
+            try:
+                response["contiguity"] = contiguity.plan_number_connected_components(
+                    shatter_graph, plan
+                )
+            except Exception:
+                logger.exception("Contiguity for the save of %s failed", document_id)
     if VERBOSE_LOGGING:
         logger.info(
             f"PUT /api/assignments complete: document_id={document_id}, "
-            f"assignments_inserted={inserted_count}, updated_at={updated_at}"
+            f"assignments_inserted={response['assignments_inserted']}, updated_at={updated_at}"
         )
-    return {"assignments_inserted": inserted_count, "updated_at": updated_at}
+    return response
 
 
 @app.put("/api/assignments", dependencies=[Depends(require_session)])
 async def update_assignments(
     request: Request,
-    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
 ):
     """
@@ -1152,18 +1291,31 @@ async def update_assignments(
             - map_type: Optional; must match the document's stored map_type ("default" vs "community")
             - metadata: Optional metadata to update the document
             - comments: Optional list of district/community comments to sync
+            - include_contiguity: Optional; also return the saved plan's
+              contiguity (district maps)
         session (Session): Database session dependency
 
     Returns:
         dict (JSON): Response containing:
-            - assignments_inserted: Number of assignments inserted
+            - assignments_inserted: Number of assignments stored after the save
             - updated_at: New timestamp after the update
+            - assignments_hash: District maps only. SHA-256 of the stored plan
+              (see ``assignments_count_and_hash``); the client compares it with
+              its own hash to confirm the save.
+            - contiguity: Only with include_contiguity, on a district map whose
+              graph loads. {zone: number of connected pieces} for the saved
+              plan, as GET /api/document/{id}/contiguity returns it; left out
+              (the save still succeeds) when it can't be counted.
 
     Raises:
-        HTTPException: 400 if the body cannot be msgpack-decoded, or no changes provided
+        HTTPException: 400 if the body cannot be msgpack-decoded, no changes are
+            provided, or an assignment pair is invalid (repeated or non-string
+            geo_id, zone not an integer or out of range)
         HTTPException: 404 if the document does not exist
         HTTPException: 409 if document was updated by another client and overwrite=False
-        HTTPException: 422 if the decoded body fails AssignmentsCreate validation
+        HTTPException: 422 if the decoded body fails AssignmentsCreate validation, or
+            (district maps) the save breaks the shattered-parent contract in the
+            parents it touches or names a geo_id the map doesn't have
     """
     body_bytes = await request.body()
     try:
@@ -1178,7 +1330,11 @@ async def update_assignments(
     except ValidationError as e:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=e.errors(),
+            # Without ctx (a validator's ValueError, which JSON can't carry) or
+            # the input (which can be a whole oversized payload).
+            detail=e.errors(
+                include_url=False, include_context=False, include_input=False
+            ),
         )
 
     has_assignments = len(data.assignments) > 0
@@ -1190,9 +1346,7 @@ async def update_assignments(
             detail="No changes provided",
         )
 
-    return await run_in_threadpool(
-        _sync_update_assignments, data, background_tasks, session
-    )
+    return await run_in_threadpool(_sync_update_assignments, data, session)
 
 
 @app.get(
@@ -1236,7 +1390,17 @@ def reset_map(
     document: Annotated[Document, Depends(get_document)],
     session: Session = Depends(get_session),
 ):
-    for table in ("document.assignments", "document.community_assignments"):
+    # The document row first, as PUT /api/assignments locks it: the other order
+    # can deadlock with a save in flight.
+    session.connection().execute(
+        text(
+            "UPDATE document.document "
+            "SET color_scheme = NULL, assignments_updated_at = NOW() "
+            "WHERE document_id = :document_id"
+        ).bindparams(bindparam(key="document_id", type_=UUIDType)),
+        {"document_id": document.document_id},
+    )
+    for table in ("document.document_assignments", "document.community_assignments"):
         session.connection().execute(
             text(f"DELETE FROM {table} WHERE document_id = :document_id").bindparams(
                 bindparam(key="document_id", type_=UUIDType)
@@ -1247,14 +1411,6 @@ def reset_map(
     session.connection().execute(
         text(
             "DELETE FROM document.district_unions WHERE document_id = :document_id"
-        ).bindparams(bindparam(key="document_id", type_=UUIDType)),
-        {"document_id": document.document_id},
-    )
-    session.connection().execute(
-        text(
-            "UPDATE document.document "
-            "SET color_scheme = NULL, assignments_updated_at = NOW() "
-            "WHERE document_id = :document_id"
         ).bindparams(bindparam(key="document_id", type_=UUIDType)),
         {"document_id": document.document_id},
     )
@@ -1315,10 +1471,10 @@ def update_num_districts(
     document: Annotated[Document, Depends(get_document)],
     session: Session = Depends(get_session),
 ):
-    if num_districts < 2 or num_districts > 538:
+    if not 2 <= num_districts <= MAX_NUM_DISTRICTS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Number of districts must be at least 2 and at most 538",
+            detail=f"Number of districts must be at least 2 and at most {MAX_NUM_DISTRICTS}",
         )
 
     districtr_map = session.exec(
@@ -1852,7 +2008,12 @@ def update_districtrmap_metadata(
         previous = document.map_metadata or {}
         merged = {
             **previous,
-            **metadata.model_dump(exclude_unset=True),
+            # District labels and panel order are written only by the
+            # conflict-checked PUT /api/assignments; a stale tab's form here would
+            # otherwise silently overwrite them.
+            **metadata.model_dump(
+                exclude_unset=True, exclude={"zone_aliases", "zone_order"}
+            ),
         }
         stmt = (
             update(Document)

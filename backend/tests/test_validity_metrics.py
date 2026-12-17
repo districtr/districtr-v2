@@ -14,6 +14,8 @@ Grid integration topology (8×8 blocks / 4×4 VTDs, 16 nodes each):
         {1,2,5,6} → zone 1 (total_pop_20=100+200+500+600=1400)
         {3,4}     → zone 2 (total_pop_20=300+400=700)
         ideal = 2100 // 2 = 1050
+        most_populous_deviation = 1400−1050 = +350
+        least_populous_deviation = 700−1050 = −350
         top_to_bottom_deviation = (1400−700)/1050 = 2/3
         maximal_absolute_deviation = 350
 
@@ -35,7 +37,7 @@ from app.evaluation.validity import (
     population_deviation,
 )
 from app.evaluation.context import DocumentEvaluationContext
-from tests.conftest import _block_geoid, _vtd_geoid
+from tests.conftest import _block_geoid, _vtd_geoid, seed_assignments
 
 
 def _put_assignments(client, document_id, assignments):
@@ -269,8 +271,9 @@ def test_assigned_units_shatterable_partial_blocks(
         for pc in range(4)
         if (pr, pc) != (0, 0)
     ]
-    _put_assignments(
-        client, document_id, partial_block_assignments + other_vtd_assignments
+    # A partly shattered parent: PUT refuses it now, older plans may have it.
+    seed_assignments(
+        session, document_id, partial_block_assignments + other_vtd_assignments
     )
 
     ctx = DocumentEvaluationContext(
@@ -321,6 +324,8 @@ def test_population_deviation(
 
     assert result["most_populous_district"] == 1
     assert result["least_populous_district"] == 2
+    assert result["most_populous_deviation"] == 350
+    assert result["least_populous_deviation"] == -350
     assert result["top_to_bottom_deviation"] == pytest.approx(700 / 1050, abs=1e-6)
     assert result["maximal_absolute_deviation"] == 350
 
@@ -334,6 +339,7 @@ def test_population_deviation_uses_document_num_districts_override(
     Same assignments/populations as test_population_deviation (zone 1=1400,
     zone 2=700, total=2100) but the document overrides num_districts to 3
     (map default is 2). ideal = 2100 // 3 = 700, so:
+        most_populous_deviation = 1400-700 = +700, least_populous_deviation = 0
         top_to_bottom_deviation = (1400-700)/700 = 1.0   (was 2/3 with ideal=1050)
         maximal_absolute_deviation = max(|1400-700|, |700-700|) = 700  (was 350)
     """
@@ -365,6 +371,8 @@ def test_population_deviation_uses_document_num_districts_override(
     )
     result = population_deviation(ctx)
 
+    assert result["most_populous_deviation"] == 700
+    assert result["least_populous_deviation"] == 0
     assert result["top_to_bottom_deviation"] == pytest.approx(1.0, abs=1e-6)
     assert result["maximal_absolute_deviation"] == 700
 
@@ -465,7 +473,8 @@ def test_malformed_parent_and_some_children_coexist(
         for pc in range(4)
         if (pr, pc) != (0, 0)
     ]
-    _put_assignments(client, document_id, malformed)
+    # PUT refuses this now; plans saved before the check may still have it.
+    seed_assignments(session, document_id, malformed)
 
     ctx = DocumentEvaluationContext(
         background_tasks=BackgroundTasks(), session=session, document_id=document_id

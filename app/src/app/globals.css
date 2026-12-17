@@ -93,7 +93,60 @@ body {
   box-shadow: 0 6px 24px rgba(0, 0, 20, 0.35);
   pointer-events: auto;
   white-space: nowrap;
+  /* left: 50% leaves only half the map as room; without this the pill is
+     squeezed and shrinks any child that can shrink (.map-pill-slot) to 0. */
+  width: max-content;
   animation: map-pill-in 0.25s ease-out;
+}
+/* The same pill at the top of the map, entering from above. */
+@keyframes map-pill-in-top {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -16px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+.map-pill.map-pill-top {
+  top: 24px;
+  bottom: auto;
+  animation-name: map-pill-in-top;
+}
+/* A pill control that pops in and out while the pill widens to fit it: the
+   0fr→1fr column animates its width. Closed, it cancels the pill's gap. */
+.map-pill-slot {
+  display: grid;
+  grid-template-columns: 0fr;
+  margin-left: calc(-1 * var(--space-3));
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+  transition:
+    grid-template-columns 0.22s ease-out,
+    margin-left 0.22s ease-out,
+    opacity 0.15s ease-out,
+    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+/* Clips while it grows; the padding keeps the focus ring inside the clip. */
+.map-pill-slot > * {
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px;
+  margin: -4px;
+}
+.map-pill-slot[data-open='true'] {
+  grid-template-columns: 1fr;
+  margin-left: 0;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-pill-slot {
+    transition: none;
+  }
 }
 
 /* Never let the browser treat map touches as page scroll/zoom gestures.

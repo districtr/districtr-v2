@@ -1,6 +1,6 @@
 'use client';
 import React, {useState} from 'react';
-import {Button, DropdownMenu, Text} from '@radix-ui/themes';
+import {Button, DropdownMenu, Spinner, Text} from '@radix-ui/themes';
 import {CaretDownIcon, MixIcon} from '@radix-ui/react-icons';
 import {useMapStore} from '@store/mapStore';
 import {useUiHintStore} from '@store/uiHintStore';
@@ -8,6 +8,10 @@ import {ANONYMOUS_DOCUMENT_ID} from '@/app/constants/document/limits';
 import {ACCESS_STATES} from '@constants/document/state';
 import {DocumentMetadata} from '@utils/api/apiHandlers/types';
 import {SaveShareModal} from '../Toolbar/SaveShareModal/SaveShareModal';
+import {ColorChangeModal} from '../Toolbar/ColorChangeModal';
+import {ReorderDistrictsModal} from '../Toolbar/ReorderDistrictsModal';
+import {useMapControlsStore} from '@store/mapControlsStore';
+import {MAP_MODES} from '@constants/map/mode';
 import {useDraftStatusHelperDismissal} from '@components/sidebar/DraftStatusHelper';
 import {fetchWithSession} from '@utils/api/session';
 import {HelpTip, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
@@ -15,18 +19,26 @@ import {useMapSaveStatus} from '@/app/hooks/useMapSaveStatus';
 import {useMapMetadata} from '@/app/hooks/useMapMetadata';
 import {canSubmitDraft, getDraftSubmission} from '@/app/utils/draftSubmissions';
 import {useDraftSubmissionStore} from '@store/draftSubmissionStore';
+import {useFeatureFlag} from '@store/featureFlagStore';
+
+// Shortest time the export notice stays up, so a fast export can still be read.
+const EXPORT_NOTICE_MIN_MS = 1500;
 
 /** Consolidated "Map actions" menu for the editor topbar: share, export,
- * and reset in one dropdown. Saving lives in the topbar SaveButton;
+ * district colors, and reset in one dropdown. Saving lives in the topbar SaveButton;
  * Visual settings sit next to the toolbar (sidebar or mobile dock). */
 export const MapActionsDropdown: React.FC<{
   handleMetadataChange: (updates: Partial<DocumentMetadata>) => Promise<void>;
 }> = ({handleMetadataChange}) => {
-  const [modal, setModal] = useState<'share' | null>(null);
+  const [modal, setModal] = useState<'share' | 'colors' | 'reorder' | null>(null);
+  const isCommunityMode = useMapControlsStore(state => state.mapMode) === MAP_MODES.COI;
+  const reorderFlag = useFeatureFlag('reorderDistricts');
   const mapDocument = useMapStore(state => state.mapDocument);
   const access = useMapStore(state => state.mapStatus?.access);
   const handleReset = useMapStore(state => state.handleReset);
   const setNotification = useMapStore(state => state.setNotification);
+  const exporting = useMapStore(state => state.exportInProgress);
+  const setExportInProgress = useMapStore(state => state.setExportInProgress);
   const {save} = useMapSaveStatus();
   // Maps started from a portal carry a draft submission. Once the map is
   // ready to share, the user can submit from here as well as from Map
@@ -47,7 +59,7 @@ export const MapActionsDropdown: React.FC<{
 
   // Defer past the dropdown's close so Radix doesn't leave pointer-events:none
   // stuck on the body when a dialog opens from onSelect.
-  const openModal = (which: 'share') => setTimeout(() => setModal(which), 0);
+  const openModal = (which: 'share' | 'colors' | 'reorder') => setTimeout(() => setModal(which), 0);
 
   // "Share your map" guide: pulses this trigger, then the Share item.
   const guideTarget = useUiHintStore(state => state.guideTargets[0]);
@@ -72,13 +84,30 @@ export const MapActionsDropdown: React.FC<{
       : mapDocument?.public_id;
 
   const downloadExport = async (exportType: string) => {
-    if (!exportId) return;
+    if (!exportId || exporting) return;
+    setExportInProgress(true);
+    const startedAt = Date.now();
+    let handedOver = false;
+    try {
+      handedOver = await runExport(exportType);
+    } finally {
+      // Held long enough to read when the file arrives fast; a failure clears
+      // at once so the notice doesn't sit beside the error.
+      const remaining = EXPORT_NOTICE_MIN_MS - (Date.now() - startedAt);
+      if (handedOver && remaining > 0) await new Promise(r => setTimeout(r, remaining));
+      setExportInProgress(false);
+    }
+  };
+
+  /** Resolves true once the file is handed to the browser. */
+  const runExport = async (exportType: string): Promise<boolean> => {
+    if (!exportId) return false;
     // Save first so the export reflects local edits — but only for editors.
     // On failure just abort: handlePutAssignments already surfaced
     // it (conflict modal or error toast), so a toast here would double-notify.
     if (access === ACCESS_STATES.EDIT) {
       const saveResponse = await save();
-      if (!saveResponse.ok) return;
+      if (!saveResponse.ok) return false;
     }
     // Fetch via the session-aware client (plain anchor navigation can't attach
     // the X-Districtr-Session header) and save the blob through a transient
@@ -93,7 +122,7 @@ export const MapActionsDropdown: React.FC<{
       );
       if (!response.ok) {
         notifyExportFailed(`${response.status}`);
-        return;
+        return false;
       }
       const backendFilename = response.headers
         .get('Content-Disposition')
@@ -119,9 +148,11 @@ export const MapActionsDropdown: React.FC<{
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      return true;
     } catch (e) {
       console.error('Export failed', e);
       notifyExportFailed('network');
+      return false;
     }
   };
 
@@ -141,7 +172,7 @@ export const MapActionsDropdown: React.FC<{
               }`}
               data-testid="map-actions-trigger"
             >
-              <MixIcon />
+              {exporting ? <Spinner /> : <MixIcon />}
               {/* Icon-only on phones to keep the topbar to one row. */}
               <span className="hidden md:inline">Map actions</span>
               <CaretDownIcon />
@@ -179,7 +210,7 @@ export const MapActionsDropdown: React.FC<{
             </DropdownMenu.Item>
           )}
           <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger disabled={!exportId}>
+            <DropdownMenu.SubTrigger disabled={!exportId || exporting}>
               Export assignments
             </DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent>
@@ -209,6 +240,24 @@ export const MapActionsDropdown: React.FC<{
               </DropdownMenu.Item>
             </DropdownMenu.SubContent>
           </DropdownMenu.Sub>
+          {!isCommunityMode && (
+            <DropdownMenu.Item
+              className="cursor-pointer"
+              disabled={!mapDocument?.document_id || access === ACCESS_STATES.READ}
+              onSelect={() => openModal('colors')}
+            >
+              Customize district colors
+            </DropdownMenu.Item>
+          )}
+          {!isCommunityMode && reorderFlag && (
+            <DropdownMenu.Item
+              className="cursor-pointer"
+              disabled={!mapDocument?.document_id || access === ACCESS_STATES.READ}
+              onSelect={() => openModal('reorder')}
+            >
+              Reorder districts
+            </DropdownMenu.Item>
+          )}
           {guideDismissed && (
             <DropdownMenu.Item
               className="cursor-pointer"
@@ -227,8 +276,8 @@ export const MapActionsDropdown: React.FC<{
             </DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent>
               <Text size="2" className="w-[50vw] max-w-60 p-3">
-                Are you sure? This will reset all zone assignments and broken geographies.{' '}
-                <b>Resetting your map cannot be undone.</b>
+                Are you sure? This will reset all zone assignments, broken geographies and district
+                labels. <b>Resetting your map cannot be undone.</b>
               </Text>
               <DropdownMenu.Item onClick={handleReset} color="red">
                 Reset map
@@ -242,6 +291,8 @@ export const MapActionsDropdown: React.FC<{
         onClose={() => setModal(null)}
         handleMetadataChange={handleMetadataChange}
       />
+      <ColorChangeModal open={modal === 'colors'} onClose={() => setModal(null)} />
+      <ReorderDistrictsModal open={modal === 'reorder'} onClose={() => setModal(null)} />
     </>
   );
 };
