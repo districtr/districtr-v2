@@ -19,7 +19,7 @@ import {QueryObserverResult} from '@tanstack/react-query';
 import {resetZoneColors} from '@utils/map/resetZoneColors';
 import {setZones} from '@utils/map/setZones';
 import {blockTilesReady, requestBlockTiles} from '@utils/map/blockTiles';
-import bbox from '@turf/bbox';
+import {checkIfSameZone} from '@utils/map/checkIfSameZone';
 import {FALLBACK_NUM_COMMUNITIES} from '@/app/constants/document/limits';
 import {
   aliasesForCount,
@@ -32,6 +32,7 @@ import {
 } from '../utils/zoneLabels';
 import {MAP_TYPES} from '@constants/document/types';
 import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
+import {padBbox, queryRenderedGeoIdBounds} from '../utils/map/fitBounds';
 import {createWithDevWrapperAndSubscribe} from './middlewares';
 import GeometryWorker from '../utils/GeometryWorker';
 import {nanoid} from 'nanoid';
@@ -177,7 +178,8 @@ const syncCommunityDescriptionComment = ({
  * Boolean loading/rendering trackers that drive the global LoadingOverlay and view
  * transitions. Each is owned by the component that produces it:
  *  - documentLoading: a document fetch is in flight (useDocumentWithSync).
- *  - publicSourceLoaded: the public district source has loaded its data (PublicSource).
+ *  - publicSourceLoaded: the view page's map data has loaded (PublicSource for district
+ *    plans; useDocumentWithSync's assignment ingest for community maps).
  *  - metricsLoaded: the evaluation metrics have loaded (EvalPanel).
  */
 export interface LoadingStates {
@@ -279,6 +281,10 @@ export interface MapStore {
   /** What the focused districts have in common, shown on the map; null for none. */
   hoveredPublicZonesLabel: string | null;
   setHoveredPublicZones: (zones: string[], label?: string) => void;
+  // True while an export is saved, built and downloaded, before the browser
+  // receives the file; drives the topbar spinner and the map's progress pill.
+  exportInProgress: boolean;
+  setExportInProgress: (exporting: boolean) => void;
 
   // SHATTERING
   /**
@@ -291,9 +297,17 @@ export interface MapStore {
   captiveIds: Set<string>;
   /**
    * Leave the captive blocks view and return to the default painting mode.
+   * Heals every unit opened since block view was entered whose blocks share one
+   * zone (jumping between units leaves them broken until here).
    * @param {boolean} lock - On exit, optionally lock the features
    */
   exitBlockView: (lock?: boolean) => void;
+  /**
+   * Open the block view of an already-broken unit: its blocks become the
+   * captive IDs, and the map fits to the unit. Shared by a fresh break
+   * (handleShatter) and reopening a unit broken earlier.
+   */
+  enterBlockView: (parentId: string) => Promise<void>;
   /**
    * Handles the business logic of fetching the child edges from the backend,
    * breaking the parent into its children, and then entering a focused work mode
@@ -347,6 +361,76 @@ export interface MapStore {
   setPassword: (password: string | null | undefined) => void;
 }
 
+// Units opened in the current block view session, healed together on exit (and
+// before each save, for those left behind).
+// Not store state: nothing renders from it.
+const blockViewParents = new Set<string>();
+
+/**
+ * Heals the units this block view session left behind, so a save never stores a unit
+ * still broken with all its blocks in one zone. Leaves the open unit alone (healing it
+ * would close block view under the user); leaving block view heals that one.
+ */
+export const healBlockViewParentsBeforeSave = () => {
+  const openParentId = useMapStore.getState().focusFeatures[0]?.id?.toString();
+  const parentIds = new Set(Array.from(blockViewParents).filter(id => id !== openParentId));
+  if (!parentIds.size) return;
+  const isCoi = useMapControlsStore.getState().mapMode === MAP_MODES.COI;
+  const store = isCoi ? useCoiAssignmentsStore : useAssignmentsStore;
+  // A heal drops staged paint, so mid-stroke this waits for the next save.
+  if (store.getState().accumulatedAssignments.size) return;
+  if (isCoi) {
+    useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities(parentIds);
+  } else {
+    const {pendingShatterUndoState} = useAssignmentsStore.getState();
+    if (!healSameZoneParents(parentIds)) return;
+    // The heal clears the session's pending undo snapshot; keep it so undo still
+    // returns to before the session's first break.
+    useAssignmentsStore.setState({pendingShatterUndoState});
+  }
+  const {parents} = store.getState().shatterIds;
+  parentIds.forEach(id => !parents.has(id) && blockViewParents.delete(id));
+};
+
+// The district heal writes a new timestamp even when nothing heals, so pass it only
+// units that will. Returns whether any did.
+const healSameZoneParents = (parentIds: Iterable<string>) => {
+  const {zoneAssignments, parentToChild} = useAssignmentsStore.getState();
+  const healable = new Set(
+    Array.from(parentIds).filter(id => {
+      const children = parentToChild.get(id);
+      return !!children?.size && checkIfSameZone(children, zoneAssignments).shouldHeal;
+    })
+  );
+  if (!healable.size) return false;
+  useAssignmentsStore
+    .getState()
+    .healParentsIfAllChildrenInSameZone({_parentIds: healable}, 'state');
+  return true;
+};
+
+/**
+ * Undo/redo restores assignments but not block view, and can land where it no longer
+ * fits: the open unit's break undone (block view would trap paint on blocks that are
+ * gone), or, outside block view, a unit a session left broken with all its blocks in one
+ * zone. Leaves block view for the first and heals the second. Heals record no undo step,
+ * so redo still works.
+ */
+export const syncBlockViewAfterUndoRedo = () => {
+  const {focusFeatures, exitBlockView} = useMapStore.getState();
+  const openParentId = focusFeatures[0]?.id?.toString();
+  const isCoi = useMapControlsStore.getState().mapMode === MAP_MODES.COI;
+  const store = isCoi ? useCoiAssignmentsStore : useAssignmentsStore;
+  const {parents} = store.getState().shatterIds;
+  if (openParentId) {
+    if (!parents.has(openParentId)) exitBlockView();
+  } else if (isCoi) {
+    useCoiAssignmentsStore.getState().healParentsIfAllChildrenInSameCommunities();
+  } else {
+    healSameZoneParents(parents);
+  }
+};
+
 const initialLoadingState =
   typeof window !== 'undefined' &&
   (window.location.pathname.startsWith(`/${MAP_ROUTES.DISTRICTS}/`) ||
@@ -371,6 +455,9 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       const {healParentsIfAllChildrenInSameCommunities} = useCoiAssignmentsStore.getState();
       const {setMapOptions, mapMode} = useMapControlsStore.getState();
       const focusedParentId = focusFeatures?.[0]?.id?.toString();
+      const parentIds = new Set(blockViewParents);
+      if (focusedParentId) parentIds.add(focusedParentId);
+      blockViewParents.clear();
 
       // Commit any paint still staged in accumulatedAssignments before healing:
       // the heal below reads zoneAssignments and discards the staged map, so an
@@ -388,14 +475,9 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       setMapOptions({mode: 'default'});
 
       if (mapMode === MAP_MODES.COI) {
-        healParentsIfAllChildrenInSameCommunities(
-          focusedParentId ? new Set<string>([focusedParentId]) : undefined
-        );
+        healParentsIfAllChildrenInSameCommunities(parentIds.size ? parentIds : undefined);
       } else {
-        healParentsIfAllChildrenInSameZone(
-          focusedParentId ? {_parentIds: new Set<string>([focusedParentId])} : {},
-          'state'
-        );
+        healParentsIfAllChildrenInSameZone(parentIds.size ? {_parentIds: parentIds} : {}, 'state');
       }
       // Resume the temporal recorder regardless of mode.
       temporalManager.resume(mapMode);
@@ -577,6 +659,7 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       }
 
       useAssignmentsStore.getState().resetShatterState();
+      blockViewParents.clear();
 
       // Deduplicate zone descriptions — legacy docs may have >1 description per zone,
       // which causes save failures since the backend enforces a per-zone limit.
@@ -883,6 +966,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
     hoveredPublicZonesLabel: null,
     setHoveredPublicZones: (zones, label) =>
       set({hoveredPublicZones: zones, hoveredPublicZonesLabel: label ?? null}),
+    exportInProgress: false,
+    setExportInProgress: exporting => set({exportInProgress: exporting}),
 
     mapStatus: null,
     setMapStatus: mapStatus => {
@@ -1335,7 +1420,7 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       if (mapLock || !mapDocument?.districtr_map_slug) {
         return;
       }
-      const {setMapOptions, mapMode} = useMapControlsStore.getState();
+      const {mapMode} = useMapControlsStore.getState();
       temporalManager.pause(mapMode);
       setMapLock({isLocked: true, reason: 'Breaking districts'});
       // The blocks come from the combined archive. The lock holds until its tiles are in
@@ -1385,8 +1470,6 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         });
         return;
       }
-      // TODO Need to return child edges even if the parent is already shattered
-      // currently returns nothing
       const {
         shatterIds,
         parentToChild: currentParentToChild,
@@ -1396,14 +1479,12 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         : useAssignmentsStore.getState();
       let parents = new Set(shatterIds.parents);
       let children = new Set(shatterIds.children);
-      let captiveIds = new Set<string>();
       let parentToChild = new Map(currentParentToChild);
       let childToParent = new Map(currentChildToParent);
       const zonesToSet: Record<string, Set<string>> = {};
       edgesResult.forEach(edge => {
         parents.add(edge.parent_path);
         children.add(edge.child_path);
-        captiveIds.add(edge.child_path);
         childToParent.set(edge.child_path, edge.parent_path);
         if (!zonesToSet[edge.parent_path]) {
           zonesToSet[edge.parent_path] = new Set([edge.child_path]);
@@ -1466,32 +1547,42 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         });
       }
 
-      const featureBbox = features[0].geometry && bbox(features[0].geometry);
-      // Pad the unit's bbox so the fitted block view has breathing room around
-      // the broken unit. Generous: the geometry is a queried tile feature, so
-      // it's clipped at tile boundaries and the bbox can undershoot the unit.
-      let mapBbox: maplibregl.LngLatBoundsLike | undefined = undefined;
-      if (featureBbox?.length && featureBbox.length >= 4) {
-        const [west, south, east, north] = featureBbox as [number, number, number, number];
-        const padX = (east - west) * 0.3;
-        const padY = (north - south) * 0.3;
-        mapBbox = [west - padX, south - padY, east + padX, north + padY];
-      }
+      setMapLock(null);
+      await get().enterBlockView(geoids[0]);
+    },
+    enterBlockView: async parentId => {
+      const {mapDocument, getMapRef} = get();
+      const {setMapOptions, mapMode} = useMapControlsStore.getState();
+      const {parentToChild} =
+        mapMode === MAP_MODES.COI
+          ? useCoiAssignmentsStore.getState()
+          : useAssignmentsStore.getState();
+      const children = parentToChild.get(parentId);
+      if (!children?.size) return;
+      blockViewParents.add(parentId);
+      // The whole unit's extent across loaded tiles: a clicked feature is only
+      // the piece in one tile. BlockModePill's re-center also takes in pieces
+      // from tiles loaded later.
+      const unitBbox = queryRenderedGeoIdBounds(getMapRef(), mapDocument, [parentId]);
 
       set({
-        mapLock: null,
-        captiveIds,
+        captiveIds: new Set(children),
         focusFeatures: [
           {
-            id: features[0].id,
+            id: parentId,
             source: BLOCK_SOURCE_ID,
             sourceLayer: mapDocument?.parent_layer,
           },
         ],
       });
-      // Break stays armed so the user can pick a different unit; switching to
-      // Paint paints within this one. Other entry points (context menu) paint.
-      if (useMapControlsStore.getState().activeTool !== ACTIVE_TOOLS.SHATTER) {
+      // Break stays armed so the user can pick a different unit, and Paint or
+      // Erase stay so a click outside the unit moves on to the clicked one.
+      const {activeTool} = useMapControlsStore.getState();
+      if (
+        activeTool !== ACTIVE_TOOLS.SHATTER &&
+        activeTool !== ACTIVE_TOOLS.BRUSH &&
+        activeTool !== ACTIVE_TOOLS.ERASER
+      ) {
         useMapControlsStore.setState({activeTool: ACTIVE_TOOLS.BRUSH});
       }
       // County painting makes no sense inside a broken unit. Dynamic import:
@@ -1503,7 +1594,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       }
       setMapOptions({
         mode: 'break',
-        bounds: mapBbox,
+        // Padded so the fitted block view has breathing room around the unit.
+        bounds: unitBbox ? padBbox(unitBbox, 0.3) : undefined,
       });
     },
     handleReset: async () => {

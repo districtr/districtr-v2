@@ -104,7 +104,7 @@ METRICS: tuple[Metric[Any], ...] = (
     ),
     Metric[dict[DistrictId, float]](key="reock", version=2, compute=compactness.reock),
     Metric[PopulationDeviationResults](
-        key="population_deviation", version=3, compute=validity.population_deviation
+        key="population_deviation", version=4, compute=validity.population_deviation
     ),
     Metric[AssignedUnitsResult](
         key="assigned_units", version=4, compute=validity.assigned_units

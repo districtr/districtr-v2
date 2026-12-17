@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {
   Box,
   Flex,
@@ -34,7 +34,7 @@ const listLabels = (labels: string[]) => {
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0];
 };
 
-export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) => {
+export const DistrictsZonePicker: React.FC = () => {
   const superDraw = useToolbarStore(state => state.superDraw);
   const [showNumDistrictEditor, setShowNumDistrictEditor] = useState(false);
   const selectedZone = useMapControlsStore(state => state.selectedZone);
@@ -58,9 +58,41 @@ export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) 
     setDraftCount(String(numDistricts));
   }, [numDistricts]);
 
+  // The count editor closes on a pointer press outside it or on Escape. Both
+  // wait while the decrease confirmation is open, so answering the dialog
+  // leaves the editor in place.
+  const numDistrictEditorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!showNumDistrictEditor || pendingDecrease !== null) return;
+    const close = () => {
+      setShowNumDistrictEditor(false);
+      // An uncommitted typed value is abandoned with the editor.
+      setDraftCount(String(numDistricts));
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!numDistrictEditorRef.current?.contains(e.target as Node)) close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // One press closes the editor alone: stopping propagation in the capture
+      // phase leaves map-level Escape handlers (MapPill) for the next press.
+      e.stopPropagation();
+      close();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [showNumDistrictEditor, pendingDecrease, numDistricts]);
+
   const handleRadioChange = (index: number, _color: string) => {
     const value = index + 1;
     setSelectedZone(value);
+    // Picking a district picks what to paint, so it switches to the brush, as
+    // a panel row or a number key does.
+    useMapControlsStore.getState().startPainting();
   };
 
   const commitNumDistricts = (newNumDistricts: number) => {
@@ -116,7 +148,7 @@ export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) 
 
   return (
     <Box
-      className={isReadOnly || disabled ? 'pointer-events-none opacity-50' : ''}
+      className={isReadOnly ? 'pointer-events-none opacity-50' : ''}
       data-testid="zone-picker"
       width="100%"
     >
@@ -127,7 +159,7 @@ export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) 
               Districts:
             </Text>
             {canEditNumDistricts && showNumDistrictEditor ? (
-              <>
+              <Flex align="center" gap="2" ref={numDistrictEditorRef}>
                 <Button
                   variant="ghost"
                   size="1"
@@ -150,11 +182,7 @@ export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) 
                   // and once the confirm dialog opens (auto-focusing Cancel) a
                   // repeated Enter would land on Cancel and silently dismiss it.
                   onKeyUp={e => {
-                    if (e.key === 'Enter') {
-                      handleCommitDraft();
-                    } else if (e.key === 'Escape') {
-                      e.currentTarget.blur();
-                    }
+                    if (e.key === 'Enter') handleCommitDraft();
                   }}
                   mx={'1'}
                   className="text-center min-w-12 pr-2"
@@ -167,7 +195,7 @@ export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) 
                 >
                   <PlusIcon />
                 </Button>
-              </>
+              </Flex>
             ) : (
               <>
                 <Text size="2" weight="bold">
@@ -192,8 +220,7 @@ export const DistrictsZonePicker: React.FC<{disabled?: boolean}> = ({disabled}) 
           onValueChange={handleRadioChange}
           defaultValue={0}
           value={selectedZone - 1}
-          // Number keys stay live while the picker is greyed out (Move, Erase):
-          // a number key picks the district and switches to the brush.
+          // A number key picks the district and switches to the brush.
         />
       </Flex>
       <AlertDialog.Root

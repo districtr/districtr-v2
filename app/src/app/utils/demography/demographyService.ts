@@ -443,6 +443,18 @@ class DemographyService {
   }
 
   /**
+   * Whether every loaded unit id starts with a 5-digit state+county FIPS
+   * (after any `<type>:` prefix). County brush matches units by that prefix,
+   * so on a map whose ids are names (Navajo Nation's chapters: `ALAMO`) it
+   * finds nothing to paint.
+   */
+  hasCountyCodedIds(): boolean {
+    if (!this.table) return false;
+    const paths = this.table.array(this.id_col) as string[];
+    return paths.every(path => /^\d{5}/.test(path.slice(path.indexOf(':') + 1)));
+  }
+
+  /**
    * Calculates the populations based on zone assignments.
    *
    * @param zoneAssignments - The zone assignments to use for calculation.

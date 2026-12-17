@@ -1,25 +1,26 @@
 'use client';
-import {useState} from 'react';
+import {Fragment} from 'react';
 import * as Accordion from '@radix-ui/react-accordion';
-import {Flex, Text, Heading, Select} from '@radix-ui/themes';
+import {Flex, Text, Heading, Table} from '@radix-ui/themes';
 import {DistrictLabel} from './DistrictLabel';
 import {TriangleRightIcon} from '@radix-ui/react-icons';
 import {useMapStore} from '@store/mapStore';
+import {useQuery} from '@tanstack/react-query';
+import {getAvailableDistrictrMaps} from '@utils/api/apiHandlers/getAvailableDistrictrMaps';
 import {DocumentEvaluation} from '@utils/api/apiHandlers/getEvaluation';
 import {useDistrictHover} from '@/app/hooks/useDistrictHover';
 import {useZoomToDistrict} from '@/app/hooks/useZoomToDistrict';
-import {HoverTrigger, hoverHandlers} from './HoverTrigger';
-import {districtHeading} from '@/app/utils/zoneLabels';
-import {drawnDistrictCount, isPlanComplete} from './planCompleteness';
-
-type DeviationView = 'top_to_bottom' | 'max_absolute' | 'both';
-
-function formatDeviation(value: number): string {
-  if (value > 1) return 'over 100%';
-  const pct = value * 100;
-  const formatted = pct.toFixed(3);
-  return formatted === '0.000' ? 'under 0.001%' : `${formatted}%`;
-}
+import {hoverHandlers} from './HoverTrigger';
+import {drawnDistrictCount, isEveryoneAssigned, isPlanComplete} from './planCompleteness';
+import {
+  chambersWithSeatCount,
+  formatSignedPeople,
+  formatTopToBottom,
+  idealSizeExpression,
+  planKindFromSlug,
+  planStateName,
+  planStructureSentence,
+} from './planBasics';
 
 interface BasicsSectionProps {
   evaluation: DocumentEvaluation;
@@ -27,28 +28,39 @@ interface BasicsSectionProps {
 
 export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
   const mapDocument = useMapStore(state => state.mapDocument);
-  const zoneAliases = mapDocument?.map_metadata?.zone_aliases;
   const {onDistrictEnter, onDistrictLeave} = useDistrictHover();
   const zoomToDistrict = useZoomToDistrict();
 
-  const [deviationView, setDeviationView] = useState<DeviationView>('top_to_bottom');
-
-  const doc = mapDocument
-    ? {
-        numDistricts: mapDocument.num_districts ?? '—',
-        dataSource: mapDocument.data_source_name ?? null,
-        planName:
-          (mapDocument.map_module ?? mapDocument.map_metadata.name)?.replace(
-            /\s*\(\d+\)\s*$/,
-            ''
-          ) ?? null,
-      }
-    : null;
+  const dataSource = mapDocument?.data_source_name ?? null;
+  const planDistricts = mapDocument?.num_districts ?? null;
+  const {data: stateMaps} = useQuery({
+    queryKey: ['districtr-maps', 'states'],
+    queryFn: async () => {
+      const result = await getAvailableDistrictrMaps({});
+      if (!result.ok) throw new Error(result.error.detail);
+      return result.response;
+    },
+    staleTime: Infinity,
+  });
+  // The chambers whose seat count the plan matches; without the map list, the chamber
+  // the plan's own map is drawn for.
+  const ownKind = planKindFromSlug(mapDocument?.districtr_map_slug);
+  const matchedChambers =
+    planDistricts === null
+      ? []
+      : stateMaps
+        ? chambersWithSeatCount(planDistricts, mapDocument?.statefps, stateMaps)
+        : ownKind === 'other'
+          ? []
+          : [ownKind];
+  const structureSentence =
+    planDistricts !== null && planDistricts > 0
+      ? planStructureSentence(planDistricts, planStateName(mapDocument?.statefps), matchedChambers)
+      : null;
 
   const {assigned_units, unassigned_population, population_deviation, contiguous} = evaluation;
-  const isComplete = isPlanComplete(evaluation, mapDocument?.num_districts) === true;
+  const isComplete = isPlanComplete(evaluation, planDistricts) === true;
   // The plan's districts that hold no unit; null when either count is unknown.
-  const planDistricts = mapDocument?.num_districts ?? null;
   const drawnDistricts = drawnDistrictCount(evaluation);
   const undrawnDistricts =
     planDistricts !== null && drawnDistricts !== null
@@ -61,6 +73,7 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
         .map(([k]) => k)
         .sort((a, b) => Number(a) - Number(b))
     : [];
+  const totalPopulation = unassigned_population?.total_population ?? null;
 
   return (
     <Accordion.Root type="single" collapsible>
@@ -77,36 +90,49 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
         </Accordion.Trigger>
         <Accordion.Content className="pl-8">
           {/* Data Source and Plan Type */}
-          {doc && (
+          {mapDocument && (dataSource || structureSentence) && (
             <Text size="2" as="p" mb="2">
-              {doc.dataSource && (
+              {dataSource && (
                 <>
-                  Uses <strong>{doc.dataSource}</strong> data.{' '}
+                  Uses <strong>{dataSource}</strong> data.{' '}
                 </>
               )}
-              {doc.planName ? (
-                <>
-                  The plan type is <strong>{doc.planName}</strong> ({doc.numDistricts} districts).
-                </>
-              ) : (
-                <>
-                  This plan has <strong>{doc.numDistricts}</strong> districts.
-                </>
-              )}
+              {structureSentence}
             </Text>
           )}
 
           {/* Completeness */}
           {assigned_units && (
             <Text size="2" as="p" mb="2">
-              {unassigned_population && (
-                <>
-                  <strong>{unassigned_population.unassigned_population.toLocaleString()}</strong> of{' '}
-                  <strong>{unassigned_population.total_population.toLocaleString()}</strong> people
-                  are not yet assigned to a district.{' '}
-                </>
-              )}
-              {assigned_units.total_child_count !== null &&
+              {undrawnDistricts !== null &&
+                (undrawnDistricts === 0 ? (
+                  <>
+                    All <strong>{planDistricts}</strong> districts are drawn.{' '}
+                  </>
+                ) : (
+                  <>
+                    <strong>{undrawnDistricts}</strong> of the <strong>{planDistricts}</strong>{' '}
+                    districts {undrawnDistricts === 1 ? 'is' : 'are'} not started.{' '}
+                  </>
+                ))}
+              {unassigned_population &&
+                (isEveryoneAssigned(evaluation) ? (
+                  <>
+                    All <strong>{unassigned_population.total_population.toLocaleString()}</strong>{' '}
+                    people are assigned to a district.{' '}
+                  </>
+                ) : (
+                  <>
+                    <strong>{unassigned_population.unassigned_population.toLocaleString()}</strong>{' '}
+                    of <strong>{unassigned_population.total_population.toLocaleString()}</strong>{' '}
+                    people are not yet assigned to a district.{' '}
+                  </>
+                ))}
+              {/* Without the unassigned population, completeness rests on the blocks, and
+                  unassigned blocks matter only while the plan is incomplete. */}
+              {!unassigned_population &&
+                !isComplete &&
+                assigned_units.total_child_count !== null &&
                 assigned_units.assigned_child_count !== null &&
                 (() => {
                   const unassignedBlocks =
@@ -120,13 +146,7 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
                     </>
                   );
                 })()}
-              {undrawnDistricts !== null && (
-                <>
-                  <strong>{undrawnDistricts}</strong> of the <strong>{planDistricts}</strong>{' '}
-                  districts {undrawnDistricts === 1 ? 'is' : 'are'} not drawn.{' '}
-                </>
-              )}
-              This plan is <strong>{isComplete ? 'complete' : 'incomplete'}</strong>.
+              So the plan is <strong>{isComplete ? 'complete' : 'incomplete'}</strong>.
             </Text>
           )}
 
@@ -135,9 +155,11 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
             Contiguity
           </Heading>
           <Text size="2" as="p" mb="2">
-            A plan is called contiguous if every district is internally connected. This plan appears
-            to be <strong>{isContiguous ? 'contiguous' : 'not contiguous'}</strong>. Note that
-            contiguity can be subtle because of bodies of water and because of disconnected units.
+            A plan is called contiguous if every district is internally connected. (Note that
+            contiguity can be subtle because of bodies of water and because of disconnected units,
+            but usually it means you can get between any two points in the district without leaving
+            the district.) This plan appears to be{' '}
+            <strong>{isContiguous ? 'contiguous' : 'not contiguous'}</strong>.
           </Text>
           {nonContiguousDistricts.length > 0 && (
             <>
@@ -162,69 +184,92 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
             Population Deviation
           </Heading>
           <Text size="2" as="p" mb="2">
-            The ideal size of a district is arrived at by dividing the total population of the state
-            equally into the specified number of districts. Population deviation of a plan is
-            measured as the largest amount that any district differs from ideal size. Legislative
-            plans should typically have individual deviations under ±5%, which ensures a
-            top-to-bottom deviation of under 10%. Congressional plans are typically more tightly
-            balanced.
+            Ideal district size is the population of the state divided evenly into the specified
+            number of districts.
+            {totalPopulation !== null && planDistricts !== null && planDistricts > 0 && (
+              <>
+                {' '}
+                For this plan, ideal size is {idealSizeExpression(totalPopulation, planDistricts)}.
+              </>
+            )}
+          </Text>
+          <Text size="2" as="p" mb="2">
+            Population balance in a plan can be controlled by bounding the deviation of each
+            individual district from ideal size, or by bounding the top-to-bottom population
+            difference. Legislative plans should typically have each individual district within 5%
+            of ideal size, which ensures top-to-bottom deviation within 10% of ideal district size.
+            Congressional plans are typically more tightly balanced (often to one-person deviation
+            from ideal).
           </Text>
           {population_deviation ? (
-            <>
-              <Flex align="center" gap="2" mb="2" justify="end">
-                <Text size="1" color="gray">
-                  Show
-                </Text>
-                <Select.Root
-                  value={deviationView}
-                  onValueChange={v => setDeviationView(v as DeviationView)}
-                  size="1"
-                >
-                  <Select.Trigger />
-                  <Select.Content>
-                    <Select.Item value="both">Both</Select.Item>
-                    <Select.Item value="top_to_bottom">Top-to-bottom</Select.Item>
-                    <Select.Item value="max_absolute">Max absolute</Select.Item>
-                  </Select.Content>
-                </Select.Root>
-              </Flex>
-              <Text size="2" as="p">
-                Your plan&apos;s most populous district is{' '}
-                <HoverTrigger
-                  bold
-                  onEnter={() => onDistrictEnter([population_deviation.most_populous_district])}
-                  onLeave={onDistrictLeave}
-                >
-                  {districtHeading(population_deviation.most_populous_district, zoneAliases)}
-                </HoverTrigger>{' '}
-                and least populous district is{' '}
-                <HoverTrigger
-                  bold
-                  onEnter={() => onDistrictEnter([population_deviation.least_populous_district])}
-                  onLeave={onDistrictLeave}
-                >
-                  {districtHeading(population_deviation.least_populous_district, zoneAliases)}
-                </HoverTrigger>
-                {deviationView !== 'max_absolute' && (
-                  <>
-                    , for a top-to-bottom deviation of{' '}
-                    <strong>{formatDeviation(population_deviation.top_to_bottom_deviation)}</strong>
-                  </>
-                )}
-                {deviationView === 'both' && <> and</>}
-                {deviationView !== 'top_to_bottom' && (
-                  <>
-                    {deviationView === 'max_absolute' ? ', with' : ''} a maximal absolute deviation
-                    of{' '}
-                    <strong>
-                      {population_deviation.maximal_absolute_deviation?.toLocaleString() ?? '—'}
-                    </strong>{' '}
-                    {population_deviation.maximal_absolute_deviation === 1 ? 'person' : 'people'}
-                  </>
-                )}
-                .
-              </Text>
-            </>
+            <div style={{width: 'fit-content', maxWidth: '100%', overflowX: 'auto'}}>
+              <Table.Root size="1" variant="surface">
+                <Table.Body>
+                  {(
+                    [
+                      [
+                        'Most populous',
+                        population_deviation.most_populous_district,
+                        population_deviation.most_populous_deviation,
+                      ],
+                      [
+                        'Least populous',
+                        population_deviation.least_populous_district,
+                        population_deviation.least_populous_deviation,
+                      ],
+                    ] as const
+                  ).map(([rowName, zone, deviation]) => (
+                    <Table.Row key={rowName}>
+                      <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                        <Text size="2">{rowName}</Text>
+                      </Table.Cell>
+                      <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                        <DistrictLabel
+                          zone={zone}
+                          onClick={() => zoomToDistrict(zone)}
+                          {...hoverHandlers(() => onDistrictEnter([zone]), onDistrictLeave)}
+                        />
+                      </Table.Cell>
+                      <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                        <Text size="2" weight="bold" wrap="nowrap">
+                          {deviation != null && formatSignedPeople(deviation)}
+                        </Text>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                  <Table.Row>
+                    <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                      <Text size="2">Top-to-bottom</Text>
+                    </Table.Cell>
+                    <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                      <Flex align="center" justify="center" gap="1">
+                        {[
+                          population_deviation.most_populous_district,
+                          population_deviation.least_populous_district,
+                        ].map((zone, index) => (
+                          <Fragment key={index}>
+                            {index > 0 && <Text size="2">−</Text>}
+                            <DistrictLabel
+                              zone={zone}
+                              onClick={() => zoomToDistrict(zone)}
+                              {...hoverHandlers(() => onDistrictEnter([zone]), onDistrictLeave)}
+                            />
+                          </Fragment>
+                        ))}
+                      </Flex>
+                    </Table.Cell>
+                    <Table.Cell justify="center" style={{verticalAlign: 'middle'}}>
+                      <Text size="2" weight="bold" wrap="nowrap">
+                        {formatTopToBottom(
+                          population_deviation.top_to_bottom_deviation,
+                          evaluation.ideal_population
+                        )}
+                      </Text>
+                    </Table.Cell>
+                  </Table.Row>
+                </Table.Body>
+              </Table.Root>
+            </div>
           ) : (
             <Text size="2">Not available for this plan.</Text>
           )}

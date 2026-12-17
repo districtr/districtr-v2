@@ -114,6 +114,8 @@ def population_deviation(
     return PopulationDeviationResults(
         most_populous_district=most_populous_zone,
         least_populous_district=least_populous_zone,
+        most_populous_deviation=int(most_pop - ideal),
+        least_populous_deviation=int(least_pop - ideal),
         top_to_bottom_deviation=top_to_bottom_deviation,
         maximal_absolute_deviation=maximal_absolute_deviation,
     )

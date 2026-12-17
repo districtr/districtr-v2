@@ -37,6 +37,7 @@ export function useDocumentWithSync({
   const setAppLoadingState = useMapStore(state => state.setAppLoadingState);
   const setLoadingState = useMapStore(state => state.setLoadingState);
   const mapMode = useMapControlsStore(state => state.mapMode);
+  const setViewTransition = useMapControlsStore(state => state.setViewTransition);
   const ingestDistrictFromDocument = useAssignmentsStore(state => state.ingestFromDocument);
   const ingestCoiFromDocument = useCoiAssignmentsStore(state => state.ingestFromDocument);
   const districtResolveConflict = useAssignmentsStore(state => state.resolveConflict);
@@ -115,6 +116,9 @@ export function useDocumentWithSync({
         if (isCommunityDocument) {
           const data = formatCoiAssignmentsFromDocument(result.response.assignments);
           ingestCoiFromDocument(data, result.response.document);
+          // CoiMap has no PublicSource to raise this, and the Edit → View
+          // transition waits on it (useViewTransition).
+          setLoadingState('publicSourceLoaded', true);
         }
         setIsLoading(false);
         setAppLoadingState(APP_LOADING_STATES.LOADED);
@@ -172,6 +176,11 @@ export function useDocumentWithSync({
   useEffect(() => {
     return () => setLoadingState('documentLoading', false);
   }, [setLoadingState]);
+  // A failed load never raises a ready flag; drop the transition's click guard so
+  // the error stays clickable.
+  useEffect(() => {
+    if (error) setViewTransition(null);
+  }, [error, setViewTransition]);
 
   return {
     isLoading,
