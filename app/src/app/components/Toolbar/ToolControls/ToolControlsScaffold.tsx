@@ -1,12 +1,13 @@
 'use client';
+import type React from 'react';
 import {Box, Flex} from '@radix-ui/themes';
 import {styled} from '@stitches/react';
 import {useMapControlsStore} from '@store/mapControlsStore';
-import {useFeatureFlagStore} from '@store/featureFlagStore';
 import {BrushSizeSelector} from '@components/Toolbar/ToolControls/BrushSizeSelector';
-import PaintByCounty from '@components/Toolbar/PaintByCounty';
+import {PaintByControl} from '@components/Toolbar/ToolControls/PaintByControls';
 import {ZonePicker} from '@components/Toolbar/ZonePicker';
 import {KeyOptionToggles} from '@components/Toolbar/ToolControls/KeyOptionToggles';
+import {overlayIdOf} from '@constants/map/paintBy';
 import {MAP_MODES} from '@constants/map/mode';
 
 // Sidebar container width (it defaults to 35vw and is user-resizable) at which
@@ -42,28 +43,26 @@ const makeTwoColumnGrid = (breakpoint: number) =>
 const TwoColumnGrid = makeTwoColumnGrid(TWO_COLUMN_BREAKPOINT);
 const CoiTwoColumnGrid = makeTwoColumnGrid(COI_TWO_COLUMN_BREAKPOINT);
 
+const disabledSectionStyle = (disabled: boolean): React.CSSProperties =>
+  disabled ? {opacity: 0.5, pointerEvents: 'none'} : {};
+
 /** The one layout every paint-adjacent tool (pan, paint, erase, break) shares:
- * a county-brush + brush-size row on top, then a district/zone picker beside
- * a fixed column of map-display toggles. The controls stay live under every
+ * a Paint by / brush-size row on top, then a district/zone picker beside a
+ * fixed column of map-display toggles. The controls stay live under every
  * tool, so the brush can be set up before it's picked; nothing mounts,
- * unmounts or greys out as the active tool changes. Inspector is the one tool
- * exempt from this: it keeps its own, separate layout (see InspectorControls). */
+ * unmounts or greys out as the active tool changes. Inspector and Mask keep
+ * their own layouts (InspectorControls, MaskControls). */
 export const ToolControlsScaffold = () => {
   const mapMode = useMapControlsStore(state => state.mapMode);
-  const paintCounties = useFeatureFlagStore(state => state.paintCounties);
+  // Painting a whole overlay area is a click on it, so the brush size doesn't apply.
+  const paintingByArea = useMapControlsStore(state => !!overlayIdOf(state.mapOptions.paintBy));
   const Grid = mapMode === MAP_MODES.COI ? CoiTwoColumnGrid : TwoColumnGrid;
 
   return (
     <Flex direction="column" gapY="4" width="100%">
-      <Flex direction="row" gapX="4" wrap="wrap" align="center">
-        {paintCounties && (
-          // mt centers the card on the slider track, offsetting the "Brush Size"
-          // label above it (flex centering shifts content by half the margin).
-          <Box className="mt-3">
-            <PaintByCounty />
-          </Box>
-        )}
-        <Box className="flex-grow" style={{flexGrow: 1}}>
+      <Flex direction="row" gapX="4" gapY="2" wrap="wrap" align="start">
+        <PaintByControl />
+        <Box className="flex-grow" style={{flexGrow: 1, ...disabledSectionStyle(paintingByArea)}}>
           <BrushSizeSelector />
         </Box>
       </Flex>

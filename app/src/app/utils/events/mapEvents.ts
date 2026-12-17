@@ -38,6 +38,9 @@ import {useCoiAssignmentsStore} from '@/app/store/coiAssignmentsStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
 import {setHoverFeatures} from '../map/hoverFeatures';
 import {filterFeatures} from '../map/filterFeatures';
+import {maskOverlayArea, paintOverlayArea} from '../map/paintOverlayArea';
+import {inspectOverlayArea} from '../map/inspectOverlayArea';
+import {overlayIdOf} from '@constants/map/paintBy';
 import {getBreakTarget} from '../map/breakTarget';
 import {MAP_MODES} from '@constants/map/mode';
 import {RENDERING_STATES} from '@constants/map/renderingState';
@@ -228,6 +231,53 @@ export const breakTargetHover = (
   ];
 };
 
+/** The Mask tool: the Mask by layer's area under the cursor (to hover or mask). */
+export const maskAreaAt = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+  const {maskByLayerId} = useOverlayStore.getState();
+  const layer = maskByLayerId && getSelectingClickLayer(maskByLayerId);
+  if (!layer || !e.target.getLayer(layer)) return EMPTY_FEATURE_ARRAY;
+  return e.target.queryRenderedFeatures(e.point, {layers: [layer]}).slice(0, 1);
+};
+
+/**
+ * The Mask tool's map click and hover, shared by the districts and community
+ * handlers. A Boundaries-row "Mask" picked while the tool is open (a pending
+ * selectingLayerId) takes precedence: they return false and the caller's
+ * one-shot selection path handles the event (MaskControls then follows the
+ * new mask's layer).
+ */
+export const handleMaskToolClick = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+  const {selectingLayerId, maskByLayerId} = useOverlayStore.getState();
+  if (selectingLayerId) return false;
+  // Sets the mask, or moves it to the clicked area.
+  const [area] = maskAreaAt(e);
+  if (area && maskByLayerId) maskOverlayArea(e.target, maskByLayerId, String(area.id));
+  return true;
+};
+export const handleMaskToolHover = (e: MapLayerMouseEvent | MapLayerTouchEvent) => {
+  if (useOverlayStore.getState().selectingLayerId) return false;
+  setHoverFeatures(maskAreaAt(e));
+  useTooltipStore.getState().setTooltip(null);
+  return true;
+};
+
+/** Paint by overlay area is a click tool for Paint/Erase: hover highlights the
+ * area, a click paints it (paintOverlayArea), and there's no drag stroke. */
+const isPaintingByArea = () => {
+  const {activeTool, mapOptions} = useMapControlsStore.getState();
+  return (
+    (activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER) &&
+    !!overlayIdOf(mapOptions.paintBy)
+  );
+};
+
+/** Inspect by overlay area: hover reads the area under the cursor roughly, a
+ * click reads it exactly (inspectOverlayArea). */
+const isInspectingByArea = () => {
+  const {activeTool, mapOptions} = useMapControlsStore.getState();
+  return activeTool === ACTIVE_TOOLS.INSPECTOR && !!overlayIdOf(mapOptions.paintBy);
+};
+
 export const handleFeatureSelection = (
   selectedFeatures: MapGeoJSONFeature[] | undefined,
   mapStore: MapStore,
@@ -269,7 +319,7 @@ export const handleMapClick = throttle((e: MapLayerMouseEvent | MapLayerTouchEve
   const mapRef = e.target;
   const mapStore = useMapStore.getState();
   const mapControls = useMapControlsStore.getState();
-  const {selectingLayerId, setPaintConstraint} = useOverlayStore.getState();
+  const {selectingLayerId} = useOverlayStore.getState();
   const {activeTool, paintFunction, brushSize} = mapControls;
   const sourceLayer = mapStore.mapDocument?.parent_layer;
   let selectedFeatures: MapGeoJSONFeature[] | undefined = undefined;
@@ -296,13 +346,28 @@ export const handleMapClick = throttle((e: MapLayerMouseEvent | MapLayerTouchEve
     }
   }
 
+  if (activeTool === ACTIVE_TOOLS.MASK && handleMaskToolClick(e)) return;
   if (selectingLayerId) {
     const features = mapRef.queryRenderedFeatures(e.point, {
       layers: [getSelectingClickLayer(selectingLayerId)],
     });
     if (features.length > 0) {
-      setPaintConstraint(selectingLayerId, features[0].id as string);
+      maskOverlayArea(mapRef, selectingLayerId, String(features[0].id));
       setHoverFeatures(EMPTY_FEATURE_ARRAY);
+    }
+    return;
+  }
+  if (isInspectingByArea()) {
+    const [area] = paintFunction(mapRef, e, 0) ?? [];
+    if (area) inspectOverlayArea(mapRef, area, true);
+    return;
+  }
+  if (isPaintingByArea()) {
+    const [area] = paintFunction(mapRef, e, 0) ?? [];
+    if (area && canMutateAssignments()) {
+      paintOverlayArea(mapRef, area, features =>
+        handleFeatureSelection(features, useMapStore.getState(), sourceLayer, mapRef)
+      );
     }
     return;
   }
@@ -399,6 +464,9 @@ export const handleMapMouseDown = (e: MapLayerMouseEvent | MapLayerTouchEvent) =
   if (activeTool === ACTIVE_TOOLS.PAN) {
     // enable drag pan
     mapRef.dragPan.enable();
+  } else if (isPaintingByArea()) {
+    // A click tool: no stroke, and dragging pans.
+    mapRef.dragPan.enable();
   } else if (activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER) {
     if (!canMutateAssignments()) {
       mapRef.dragPan.enable();
@@ -415,6 +483,7 @@ export const handleMapMouseEnter = (e: MapLayerMouseEvent | MapLayerTouchEvent) 
   const {activeTool, setIsPainting} = useMapControlsStore.getState();
   if (
     (activeTool !== ACTIVE_TOOLS.BRUSH && activeTool !== ACTIVE_TOOLS.ERASER) ||
+    isPaintingByArea() ||
     !canMutateAssignments()
   )
     return;
@@ -495,6 +564,7 @@ export const handleMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouc
   setZoneDescriptionTooltip(null);
 
   const isBrushingTool = sourceLayer && ALL_BRUSHING_TOOLS.includes(activeTool);
+  if (activeTool === ACTIVE_TOOLS.MASK && handleMaskToolHover(e)) return;
   if (selectingLayerId) {
     const features = mapRef.queryRenderedFeatures(e.point, {
       layers: [getSelectingClickLayer(selectingLayerId)],
@@ -508,6 +578,22 @@ export const handleMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerTouc
   if (!isBrushingTool) {
     setHoverFeatures(EMPTY_FEATURE_ARRAY);
     setTooltip(null);
+    return;
+  }
+  if (isPaintingByArea()) {
+    setHoverFeatures(paintFunction(mapRef, e, brushSize) ?? EMPTY_FEATURE_ARRAY);
+    setTooltip(null);
+    return;
+  }
+  if (isInspectingByArea()) {
+    const [area] = paintFunction(mapRef, e, 0) ?? [];
+    setHoverFeatures(area ? [area] : EMPTY_FEATURE_ARRAY);
+    if (!area) {
+      setTooltip(null);
+      return;
+    }
+    setTooltip({...e.point, data: []});
+    inspectOverlayArea(mapRef, area, false);
     return;
   }
 

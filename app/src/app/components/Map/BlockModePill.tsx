@@ -7,20 +7,21 @@ import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {GEO_UNIT_SINGULAR_NAMES} from '@constants/document/geoUnits';
 import {MapPill} from './MapPill';
+import {useOverlayStore} from '@/app/store/overlayStore';
+import {setPaintBy} from '@utils/map/paintBy';
 import {type Bbox, padBbox, queryRenderedGeoIdBounds, widenBbox} from '@utils/map/fitBounds';
 
 const isBbox = (b: unknown): b is Bbox =>
   Array.isArray(b) && b.length === 4 && b.every(n => typeof n === 'number');
 
 /**
- * Guides the break-into-blocks flow: prompts for a unit while the break tool
- * is armed, then (in block view) offers the exit, plus a re-center button
- * while the unit is out of view. Escape exits block view, or disarms the break
- * tool before a unit is picked.
+ * Guides Paint by blocks: prompts for a unit to break while Paint/Erase are
+ * picking one, then (in block view) offers the exit, plus a re-center button
+ * while the unit is out of view. Escape exits block view (back to picking), or
+ * before a unit is picked goes back to painting by units.
  */
 export const BlockModePill = () => {
   const activeTool = useMapControlsStore(state => state.activeTool);
-  const setActiveTool = useMapControlsStore(state => state.setActiveTool);
   const bounds = useMapControlsStore(state => state.mapOptions.bounds);
   const captiveIds = useMapStore(state => state.captiveIds);
   const focusedParentId = useMapStore(state => state.focusFeatures[0]?.id?.toString());
@@ -29,6 +30,7 @@ export const BlockModePill = () => {
   const exitBlockView = useMapStore(state => state.exitBlockView);
   const getMapRef = useMapStore(state => state.getMapRef);
   const inBlockView = captiveIds.size > 0;
+  const selectingMask = useOverlayStore(state => !!state.selectingLayerId);
 
   // Pan and zoom are free in block view; enterBlockView fits the map to the
   // unit via mapOptions.bounds. Offer a way back once the unit is off screen.
@@ -68,6 +70,8 @@ export const BlockModePill = () => {
     map.fitBounds((seen && widenBbox(bounds, padBbox(seen, 0.3))) || bounds, {padding: 20});
   };
 
+  // A mask being picked prompts in this spot instead (PaintConstraintPill).
+  if (selectingMask) return null;
   if (inBlockView) {
     return (
       <MapPill
@@ -92,11 +96,7 @@ export const BlockModePill = () => {
           </div>
         }
       >
-        {activeTool === ACTIVE_TOOLS.SHATTER ? (
-          <>
-            <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
-          </>
-        ) : activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER ? (
+        {activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER ? (
           <>
             {activeTool === ACTIVE_TOOLS.BRUSH ? 'Painting' : 'Erasing'} blocks ·{' '}
             <b>click another {unitName}</b> to move to it
@@ -118,7 +118,7 @@ export const BlockModePill = () => {
             style={{color: 'var(--accent-9)', flexShrink: 0}}
           />
         }
-        onEscape={() => setActiveTool(ACTIVE_TOOLS.BRUSH)}
+        onEscape={() => setPaintBy('units')}
       >
         <b>Choose a {unitName}</b> to break down into blocks
       </MapPill>

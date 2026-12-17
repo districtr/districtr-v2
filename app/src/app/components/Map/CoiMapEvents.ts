@@ -14,6 +14,7 @@ import {
 } from '@constants/map/layerIds';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {setHoverFeatures} from '@/app/utils/map/hoverFeatures';
+import {maskOverlayArea} from '@/app/utils/map/paintOverlayArea';
 import {
   ALL_BRUSHING_TOOLS,
   AREA_SELECT_TOOLS,
@@ -23,6 +24,8 @@ import {
   getSelectingClickLayer,
   breakUnit,
   breakClickedUnitFromBlockView,
+  handleMaskToolClick,
+  handleMaskToolHover,
   breakTargetHover,
   mapEventHandlers,
 } from '@/app/utils/events/mapEvents';
@@ -98,17 +101,18 @@ export const handleCoiMapClick = throttle((e: MapLayerMouseEvent | MapLayerTouch
   const mapRef = e.target;
   const mapStore = useMapStore.getState();
   const mapControls = useMapControlsStore.getState();
-  const {selectingLayerId, setPaintConstraint} = useOverlayStore.getState();
+  const {selectingLayerId} = useOverlayStore.getState();
   const {activeTool, paintFunction, brushSize, mapOptions} = mapControls;
   let selectedFeatures: MapGeoJSONFeature[] | undefined = undefined;
   const childOnly = mapStore.captiveIds.size > 0 || mapOptions.mode === 'break';
 
+  if (activeTool === ACTIVE_TOOLS.MASK && handleMaskToolClick(e)) return;
   if (selectingLayerId) {
     const features = mapRef.queryRenderedFeatures(e.point, {
       layers: [getSelectingClickLayer(selectingLayerId)],
     });
     if (features.length > 0) {
-      setPaintConstraint(selectingLayerId, features[0].id as string);
+      maskOverlayArea(mapRef, selectingLayerId, String(features[0].id));
       setHoverFeatures(EMPTY_FEATURE_ARRAY);
     }
     return;
@@ -161,6 +165,7 @@ export const handleCoiMapMouseMove = throttle((e: MapLayerMouseEvent | MapLayerT
   const hasCommunities = mapStore.communities.length > 0;
 
   const isBrushingTool = sourceLayer && ALL_BRUSHING_TOOLS.includes(activeTool);
+  if (activeTool === ACTIVE_TOOLS.MASK && handleMaskToolHover(e)) return;
   if (selectingLayerId) {
     const features = mapRef.queryRenderedFeatures(e.point, {
       layers: [getSelectingClickLayer(selectingLayerId)],

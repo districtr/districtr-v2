@@ -9,7 +9,7 @@ import {useCoiAssignmentsStore} from '../coiAssignmentsStore';
 import {getDemography} from '@/app/utils/api/apiHandlers/getDemography';
 import {demographyDataHash, demographyService} from '@/app/utils/demography/demographyService';
 import {getAvailableColumnSets} from '@/app/utils/demography/getAvailableColumnSets';
-import {getFeaturesIntersectingCounties} from '@/app/utils/map/getFeaturesIntersectingCounties';
+import {useFeatureFlagStore} from '../featureFlagStore';
 import {DEFAULT_CHOROPLETH_BIN_COUNT} from './constants';
 import {idb} from '@/app/utils/idb/idb';
 import {type CoalitionGroupKey} from '@constants/demography/coalition';
@@ -251,15 +251,18 @@ export var useDemographyStore = create(
             mapDocument.statefps?.length === 1 &&
             mapDocument.statefps[0] === CONNECTICUT_STATE_FIPS;
           const paintByCounty =
+            useFeatureFlagStore.getState().paintCounties &&
             !isConnecticut &&
             !hasAssignments &&
             demographyService.spansMultipleCounties() &&
             demographyService.hasCountyCodedIds();
-          useMapControlsStore.getState().setMapOptions({paintByCounty});
+          const {mapOptions, setMapOptions, startPainting} = useMapControlsStore.getState();
           // A blank map starts with the brush, not the hand.
-          if (!hasAssignments) useMapControlsStore.getState().startPainting();
+          if (!hasAssignments) startPainting();
           if (paintByCounty) {
-            useMapControlsStore.getState().setPaintFunction(getFeaturesIntersectingCounties);
+            setMapOptions({paintBy: 'counties'});
+          } else if (mapOptions.paintBy === 'counties') {
+            setMapOptions({paintBy: 'units'});
           }
         }
         // Demography and assignments are both current here, so this is the load-time

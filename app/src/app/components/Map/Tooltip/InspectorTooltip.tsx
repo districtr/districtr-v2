@@ -1,5 +1,5 @@
 'use client';
-import {Table, Text} from '@radix-ui/themes';
+import {Callout, Flex, Table, Text} from '@radix-ui/themes';
 import {formatNumber} from '@utils/numbers';
 import {useTooltipStore} from '@store/tooltipStore';
 import {demographyService} from '@/app/utils/demography/demographyService';
@@ -12,6 +12,8 @@ import {NUMBER_FORMATS} from '@constants/demography/format';
 import {INSPECTOR_TITLE} from '@constants/demography/inspectorLabels';
 import {useMapStore} from '@store/mapStore';
 import {describeHoverUnits, povShare} from '@utils/demography/inspector';
+import {overlayIdOf} from '@constants/map/paintBy';
+import {useMapControlsStore} from '@store/mapControlsStore';
 
 const withOpacity = (color: string, opacity: number) => {
   if (color.startsWith('rgba(')) return color;
@@ -46,10 +48,13 @@ export const InspectorTooltip = () => {
   const mapDocument = useMapStore(state => state.mapDocument);
   const isVoterHistory = inspectorMode === SUMMARY_TYPES.VOTERHISTORY;
   const valueFormat = isVoterHistory ? NUMBER_FORMATS.PERCENT : NUMBER_FORMATS.STANDARD;
-  const ids = hoverFeatures.map(f => f.id as string);
+  // Inspect by overlay area reads the area's rows (inspectOverlayArea), not the hover.
+  const byArea = useMapControlsStore(state => !!overlayIdOf(state.mapOptions.paintBy));
+  const areaReading = useTooltipStore(state => state.areaReading);
+  const ids = byArea ? [] : hoverFeatures.map(f => f.id as string);
   const stableIds = useMemo(() => ids, [ids.join(',')]);
   const [inspectorData, setInspectorData] = useState<Record<string, number>>({});
-  const unitCounts = describeHoverUnits(hoverFeatures, mapDocument);
+  const unitCounts = byArea ? null : describeHoverUnits(hoverFeatures, mapDocument);
 
   // Total is pinned above; order by universe totals, voter history stays chronological.
   const universeTotals = demographyService.universeTotals;
@@ -83,22 +88,41 @@ export const InspectorTooltip = () => {
   };
 
   useEffect(() => {
-    if (stableIds.length > 0) {
+    const rowIds = byArea ? (areaReading?.ids ?? []) : stableIds;
+    const extraRows = byArea ? areaReading?.extraRows : undefined;
+    if (rowIds.length > 0 || extraRows?.path.length) {
       const _activeColumns = isVoterHistory
         ? [...activeColumns, ...activeColumns.map(colName => colName.replace('_dem', '_total'))]
         : activeColumns;
-      const data = demographyService.calculateSummaryStats(stableIds, _activeColumns);
+      const data = demographyService.calculateSummaryStats(rowIds, _activeColumns, extraRows);
       if (data.length === 1) {
         setInspectorData(data[0]);
       }
     } else {
       setInspectorData({});
     }
-  }, [activeColumns, inspectorMode, stableIds]);
+  }, [activeColumns, inspectorMode, stableIds, byArea, areaReading]);
 
-  if (Object.keys(inspectorData).length === 0) return null;
+  const areaNote =
+    byArea && areaReading
+      ? areaReading.loading
+        ? areaReading.exact
+          ? 'Reading blocks for exact numbers…'
+          : 'Reading this area…'
+        : areaReading.exact
+          ? areaReading.partial
+            ? 'Exact for the part on screen only: the area is too big to fit.'
+            : 'Exact: blocks whose center is inside.'
+          : 'Approximate. Click the area for exact numbers.'
+      : null;
+  // Numbers that aren't the area's exact sums get a warning above them.
+  const approximate =
+    !!areaReading && (!areaReading.exact || areaReading.loading || !!areaReading.partial);
+  if (Object.keys(inspectorData).length === 0) {
+    return areaNote ? <Text size="1">{areaNote}</Text> : null;
+  }
 
-  return (
+  const table = (
     <>
       {unitCounts && (
         <Text as="p" size="1" color="gray" mb="1">
@@ -130,5 +154,24 @@ export const InspectorTooltip = () => {
         </Table.Body>
       </Table.Root>
     </>
+  );
+  return areaNote ? (
+    <Flex direction="column" gap="1" className="max-w-[50vw] w-64">
+      {approximate && (
+        <Callout.Root size="1" color="amber" variant="soft">
+          <Callout.Text size="2" weight="bold">
+            {areaNote}
+          </Callout.Text>
+        </Callout.Root>
+      )}
+      {table}
+      {!approximate && (
+        <Text size="1" color="gray">
+          {areaNote}
+        </Text>
+      )}
+    </Flex>
+  ) : (
+    table
   );
 };

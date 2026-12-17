@@ -42,7 +42,7 @@ import {demographyService} from '../utils/demography/demographyService';
 import {useDemographyStore} from './demography/demographyStore';
 import {extendColorArray} from '../utils/colors';
 import {getChildEdges} from '../utils/api/apiHandlers/getChildEdges';
-import {DEFAULT_MAP_OPTIONS, useMapControlsStore} from './mapControlsStore';
+import {selectShownTool, DEFAULT_MAP_OPTIONS, useMapControlsStore} from './mapControlsStore';
 import {useAssignmentsStore} from './assignmentsStore';
 import {useCoiAssignmentsStore} from './coiAssignmentsStore';
 import {patchUpdateReset} from '../utils/api/apiHandlers/patchUpdateReset';
@@ -326,6 +326,15 @@ export interface MapStore {
    * TODO: Multiple break/shatter is not yet implemented.
    */
   handleShatter: (features: Array<Partial<MapGeoJSONFeature>>) => void;
+  /** The data half of a break, with no block view: fetch the units' child
+   * edges in one call, record the shatter state, and give each block its
+   * parent's assignment, once the block tiles are in view. Pauses the undo
+   * recorder (the next ingest makes the break plus its paint one undo step).
+   * Returns the edges, or null after notifying on failure (or silently if the
+   * user left the plan meanwhile). The caller owns the map lock. */
+  breakUnits: (
+    geoids: string[]
+  ) => Promise<Array<{parent_path: string; child_path: string}> | null>;
   // LOCK
   // TODO: Refactor to something like this
   // featureStates: {
@@ -479,6 +488,8 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       } else {
         healParentsIfAllChildrenInSameZone(parentIds.size ? {_parentIds: parentIds} : {}, 'state');
       }
+      // Paint by blocks: Paint/Erase go back to picking the next unit to break.
+      useMapControlsStore.getState().syncBlockPicking();
       // Resume the temporal recorder regardless of mode.
       temporalManager.resume(mapMode);
     },
@@ -623,9 +634,11 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         // A fresh map (not just switching edit/display/eval views of the same
         // one) opens on the hand; a blank one switches to the brush once its
         // data loads (demographyStore's updateData knows when it's blank).
+        // mapOptions resets paintBy to units, so a Paint-by-blocks pick goes
+        // back to plain Paint or Erase.
         activeTool:
           mapDocument.access === ACCESS_STATES.EDIT && sameMapAcrossViews
-            ? mapControlsState.activeTool
+            ? selectShownTool(mapControlsState)
             : ACTIVE_TOOLS.PAN,
         selectedZone: communities[0]?.id ?? mapControlsState.selectedZone,
         sidebarPanels: ['population'],
@@ -1411,28 +1424,18 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
           });
       }
     },
-    handleShatter: async features => {
-      const {mapDocument, mapLock, setMapLock} = get();
-      if (!features.length) {
-        setMapLock(null);
-        return;
-      }
-      if (mapLock || !mapDocument?.districtr_map_slug) {
-        return;
-      }
+    breakUnits: async geoids => {
+      const {mapDocument} = get();
+      if (!mapDocument?.districtr_map_slug || !geoids.length) return null;
       const {mapMode} = useMapControlsStore.getState();
       temporalManager.pause(mapMode);
-      setMapLock({isLocked: true, reason: 'Breaking districts'});
-      // The blocks come from the combined archive. The lock holds until its tiles are in
-      // view, since a unit shattered before that draws as an empty hole.
+      // The blocks come from the combined archive. Wait for its tiles to be in
+      // view too, since a unit shattered before that draws as an empty hole.
       requestBlockTiles(mapDocument);
       const blockTilesLoaded = Promise.race([
         blockTilesReady(mapDocument).then(() => true),
         new Promise<boolean>(resolve => setTimeout(() => resolve(false), BLOCK_TILES_TIMEOUT_MS)),
       ]);
-      // set BLOCK_LAYER_ID based on features[0] to focused true
-
-      const geoids = features.map(f => f.id?.toString()).filter(Boolean) as string[];
       const edgesResult = await getChildEdges({
         districtr_map_slug: mapDocument.districtr_map_slug,
         geoids,
@@ -1450,10 +1453,9 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       // plan resets the map lock, which leaves undo tracking to restore.
       if (get().mapDocument?.document_id !== mapDocument.document_id) {
         temporalManager.resume(mapMode);
-        return;
+        return null;
       }
       if (!edgesResult?.length || failure) {
-        setMapLock(null);
         temporalManager.resume(mapMode);
         set({
           notification: {
@@ -1468,7 +1470,7 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
             id: `break-patchShatter-${failure}-${mapDocument?.districtr_map_slug}-${mapDocument?.document_id}-geoid-${JSON.stringify(geoids)}`,
           },
         });
-        return;
+        return null;
       }
       const {
         shatterIds,
@@ -1546,9 +1548,24 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
           zoneAssignments,
         });
       }
-
+      return edgesResult;
+    },
+    handleShatter: async features => {
+      const {mapDocument, mapLock, setMapLock} = get();
+      if (!features.length) {
+        setMapLock(null);
+        return;
+      }
+      if (mapLock || !mapDocument?.districtr_map_slug) {
+        return;
+      }
+      setMapLock({isLocked: true, reason: 'Breaking districts'});
+      const geoids = features.map(f => f.id?.toString()).filter(Boolean) as string[];
+      const edgesResult = await get().breakUnits(geoids);
+      // Left the plan meanwhile: loading the new one reset the lock.
+      if (get().mapDocument?.document_id !== mapDocument.document_id) return;
       setMapLock(null);
-      await get().enterBlockView(geoids[0]);
+      if (edgesResult) await get().enterBlockView(geoids[0]);
     },
     enterBlockView: async parentId => {
       const {mapDocument, getMapRef} = get();
@@ -1575,22 +1592,19 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
           },
         ],
       });
-      // Break stays armed so the user can pick a different unit, and Paint or
-      // Erase stay so a click outside the unit moves on to the clicked one.
-      const {activeTool} = useMapControlsStore.getState();
-      if (
-        activeTool !== ACTIVE_TOOLS.SHATTER &&
-        activeTool !== ACTIVE_TOOLS.BRUSH &&
-        activeTool !== ACTIVE_TOOLS.ERASER
-      ) {
-        useMapControlsStore.setState({activeTool: ACTIVE_TOOLS.BRUSH});
+      // Inside the broken unit, go back to the tool that picked it (Paint by
+      // blocks picks with Paint or Erase), and Paint or Erase stay so a click
+      // outside the unit moves on to the clicked one; anything else paints.
+      const {activeTool, blockPaintTool} = useMapControlsStore.getState();
+      if (activeTool !== ACTIVE_TOOLS.BRUSH && activeTool !== ACTIVE_TOOLS.ERASER) {
+        useMapControlsStore.setState({
+          activeTool: activeTool === ACTIVE_TOOLS.SHATTER ? blockPaintTool : ACTIVE_TOOLS.BRUSH,
+        });
       }
-      // County painting makes no sense inside a broken unit. Dynamic import:
-      // getFeaturesInBbox imports this store, so a static import would cycle.
-      if (useMapControlsStore.getState().mapOptions.paintByCounty) {
-        const {getFeaturesInBbox} = await import('@utils/map/getFeaturesInBbox');
-        useMapControlsStore.getState().setPaintFunction(getFeaturesInBbox);
-        setMapOptions({paintByCounty: false});
+      // Block view is Paint by blocks (counties or overlay areas make no sense
+      // inside one unit).
+      if (useMapControlsStore.getState().mapOptions.paintBy !== 'blocks') {
+        setMapOptions({paintBy: 'blocks'});
       }
       setMapOptions({
         mode: 'break',
