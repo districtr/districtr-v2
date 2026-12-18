@@ -17,6 +17,7 @@ const {blocksTilesUrl, isBlocksTilesUrl, parentTilesPath, splitsTiles} = await i
 );
 const {
   addBlockTilesInView,
+  blockTilesPending,
   blockTilesReady,
   followBlockTiles,
   requestBlockTiles,
@@ -39,19 +40,11 @@ const settled = async (promise: Promise<unknown>) => {
   return done;
 };
 
-// Each call stands for one block source whose tiles in view come from `url`; it returns
-// that source's unmount.
-let unmounts: (() => void)[] = [];
-const inView = (url: string) => {
-  const unmount = addBlockTilesInView(url);
-  unmounts.push(unmount);
-  return unmount;
-};
+// One block source whose tiles in view come from `url`; returns that source's unmount.
+const inView = addBlockTilesInView;
 
 beforeEach(() => {
-  unmounts.forEach(unmount => unmount());
-  unmounts = [];
-  useBlockTilesStore.setState({combinedFor: undefined});
+  useBlockTilesStore.setState({combinedFor: undefined, urlsInView: []});
 });
 
 describe('tile source urls', () => {
@@ -272,12 +265,12 @@ describe('a shatter whose plan is left during its wait', () => {
       mapLock: {isLocked: true, reason: 'Saving map'},
     } as any);
 
-  test('a timeout leaves the open plan alone', async () => {
+  test('the end of the wait leaves the open plan alone', async () => {
     jest.useFakeTimers();
     const shatter = start();
     await Promise.resolve();
     openAnotherPlan();
-    jest.advanceTimersByTime(20_000);
+    jest.advanceTimersByTime(3_000);
     await shatter;
     jest.useRealTimers();
     expect(useMapStore.getState().notification).toBeNull();
@@ -303,11 +296,11 @@ describe('a shatter whose plan is left during its wait', () => {
   });
 });
 
-describe('a shatter whose block tiles never arrive', () => {
+describe('a shatter whose block tiles are slow', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  test('unlocks the map after 20 seconds and says the blocks are still loading', async () => {
+  test('goes ahead after 3 seconds, and the blocks show as loading until they arrive', async () => {
     useMapStore.setState({
       mapDocument: {...doc, districtr_map_slug: 'mt_test'} as any,
       mapLock: null,
@@ -318,7 +311,7 @@ describe('a shatter whose block tiles never arrive', () => {
     expect(useMapStore.getState().mapLock).toEqual({isLocked: true, reason: 'Breaking districts'});
     expect(useBlockTilesStore.getState().combinedFor).toBe('d1');
 
-    jest.advanceTimersByTime(19_999);
+    jest.advanceTimersByTime(2_999);
     await Promise.resolve();
     expect(useMapStore.getState().mapLock).not.toBeNull();
 
@@ -326,7 +319,11 @@ describe('a shatter whose block tiles never arrive', () => {
     await shatter;
     const {mapLock, notification} = useMapStore.getState();
     expect(mapLock).toBeNull();
-    expect(notification?.id).toStartWith('break-patchShatter-no-block-tiles-mt_test-d1');
-    expect(notification?.message).toContain('still loading');
+    expect(notification).toBeNull();
+    expect(useAssignmentsStore.getState().shatterIds.parents.has('vtd:A')).toBe(true);
+    expect(blockTilesPending(useBlockTilesStore.getState(), doc)).toBe(true);
+
+    inView(COMBINED);
+    expect(blockTilesPending(useBlockTilesStore.getState(), doc)).toBe(false);
   });
 });

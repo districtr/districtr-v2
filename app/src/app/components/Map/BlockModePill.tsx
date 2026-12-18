@@ -1,12 +1,13 @@
 'use client';
 import React, {useEffect, useState} from 'react';
 import {Crosshair2Icon, InfoCircledIcon} from '@radix-ui/react-icons';
-import {Button} from '@radix-ui/themes';
+import {Button, Spinner} from '@radix-ui/themes';
 import {useMapStore} from '@/app/store/mapStore';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {GEO_UNIT_SINGULAR_NAMES} from '@constants/document/geoUnits';
 import {MapPill} from './MapPill';
+import {blockTilesPending, useBlockTilesStore} from '@utils/map/blockTiles';
 import {type Bbox, padBbox, queryRenderedGeoIdBounds, widenBbox} from '@utils/map/fitBounds';
 
 const isBbox = (b: unknown): b is Bbox =>
@@ -29,6 +30,10 @@ export const BlockModePill = () => {
   const exitBlockView = useMapStore(state => state.exitBlockView);
   const getMapRef = useMapStore(state => state.getMapRef);
   const inBlockView = captiveIds.size > 0;
+  // A shatter goes ahead after a short wait for the block tiles (mapStore's handleShatter);
+  // on a slow connection the blocks are still arriving.
+  const mapDocument = useMapStore(state => state.mapDocument);
+  const blocksLoading = useBlockTilesStore(state => blockTilesPending(state, mapDocument));
 
   // Pan and zoom are free in block view; enterBlockView fits the map to the
   // unit via mapOptions.bounds. Offer a way back once the unit is off screen.
@@ -92,7 +97,11 @@ export const BlockModePill = () => {
           </div>
         }
       >
-        {activeTool === ACTIVE_TOOLS.SHATTER ? (
+        {blocksLoading ? (
+          <>
+            <Spinner /> Loading blocks…
+          </>
+        ) : activeTool === ACTIVE_TOOLS.SHATTER ? (
           <>
             <b>Choose Paint</b> to paint these blocks, or another {unitName} to break
           </>

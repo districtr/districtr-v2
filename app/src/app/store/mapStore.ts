@@ -101,8 +101,10 @@ const deduplicateCommentsByZone = (
 };
 
 const MISSING_DESCRIPTION_COMMENT_INDEX = -1;
-// How long a shatter waits for the block tiles before it gives up and says so.
-const BLOCK_TILES_TIMEOUT_MS = 20_000;
+// How long a shatter waits for the block tiles before it goes ahead without them. Long
+// enough for them on a typical connection; on a slow one the blocks draw when they arrive,
+// and BlockModePill says they are loading.
+const BLOCK_TILES_GRACE_MS = 3_000;
 const trimCommentText = (text?: string | null) => (text ?? '').trim();
 
 const syncCommunityDescriptionComment = ({
@@ -1423,12 +1425,12 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
       const {mapMode} = useMapControlsStore.getState();
       temporalManager.pause(mapMode);
       setMapLock({isLocked: true, reason: 'Breaking districts'});
-      // The blocks come from the combined archive. The lock holds until its tiles are in
-      // view, since a unit shattered before that draws as an empty hole.
+      // The blocks come from the combined archive. The lock holds a moment for its tiles,
+      // since a unit shattered before they are in view draws as an empty hole until then.
       requestBlockTiles(mapDocument);
-      const blockTilesLoaded = Promise.race([
-        blockTilesReady(mapDocument).then(() => true),
-        new Promise<boolean>(resolve => setTimeout(() => resolve(false), BLOCK_TILES_TIMEOUT_MS)),
+      const blockTilesWait = Promise.race([
+        blockTilesReady(mapDocument),
+        new Promise<void>(resolve => setTimeout(resolve, BLOCK_TILES_GRACE_MS)),
       ]);
       // set BLOCK_LAYER_ID based on features[0] to focused true
 
@@ -1440,11 +1442,7 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         console.error(err);
         return undefined;
       });
-      const failure = !edgesResult?.length
-        ? 'no-children'
-        : !(await blockTilesLoaded)
-          ? 'no-block-tiles'
-          : null;
+      await blockTilesWait;
       // The waits above can last seconds. If the user has left this plan meanwhile, the
       // rest would write the shatter, or its failure, into the plan now open. Loading a
       // plan resets the map lock, which leaves undo tracking to restore.
@@ -1452,20 +1450,15 @@ export const useMapStore = createWithDevWrapperAndSubscribe<MapStore>('Districtr
         temporalManager.resume(mapMode);
         return;
       }
-      if (!edgesResult?.length || failure) {
+      if (!edgesResult?.length) {
         setMapLock(null);
         temporalManager.resume(mapMode);
         set({
           notification: {
             importance: 2,
             type: 'error',
-            // The block tiles keep loading after the wait gives up, and a refresh would
-            // start that load over.
-            message:
-              failure === 'no-block-tiles'
-                ? `The blocks for this area are still loading. Please wait a moment and try again. If this error persists, please share the error code below the Districtr team.`
-                : `Breaking this geography failed. Please refresh this page and try again. If this error persists, please share the error code below the Districtr team.`,
-            id: `break-patchShatter-${failure}-${mapDocument?.districtr_map_slug}-${mapDocument?.document_id}-geoid-${JSON.stringify(geoids)}`,
+            message: `Breaking this geography failed. Please refresh this page and try again. If this error persists, please share the error code below the Districtr team.`,
+            id: `break-patchShatter-no-children-${mapDocument?.districtr_map_slug}-${mapDocument?.document_id}-geoid-${JSON.stringify(geoids)}`,
           },
         });
         return;
