@@ -16,10 +16,11 @@ const {blocksTilesUrl, isBlocksTilesUrl, parentTilesPath, splitsTiles} = await i
   '@constants/map/sources'
 );
 const {
+  addBlockTilesInView,
+  blockTilesPending,
   blockTilesReady,
   followBlockTiles,
   requestBlockTiles,
-  setBlockTilesInView,
   useBlockTilesStore,
 } = await import('./blockTiles');
 const {useMapStore} = await import('@/app/store/mapStore');
@@ -39,9 +40,11 @@ const settled = async (promise: Promise<unknown>) => {
   return done;
 };
 
+// One block source whose tiles in view come from `url`; returns that source's unmount.
+const inView = addBlockTilesInView;
+
 beforeEach(() => {
-  setBlockTilesInView(undefined);
-  useBlockTilesStore.setState({combinedFor: undefined});
+  useBlockTilesStore.setState({combinedFor: undefined, urlsInView: []});
 });
 
 describe('tile source urls', () => {
@@ -80,14 +83,14 @@ describe('waiting for block tiles', () => {
   test('the wait ends when the combined archive comes into view', async () => {
     const ready = blockTilesReady(doc);
     expect(await settled(ready)).toBe(false);
-    setBlockTilesInView(PARENT);
+    inView(PARENT);
     expect(await settled(ready)).toBe(false);
-    setBlockTilesInView(COMBINED);
+    inView(COMBINED);
     expect(await settled(ready)).toBe(true);
   });
 
   test('another document on a tileset already in view is ready at once', async () => {
-    setBlockTilesInView(COMBINED);
+    inView(COMBINED);
     requestBlockTiles({...doc, document_id: 'd2'});
     expect(await settled(blockTilesReady({...doc, document_id: 'd2'}))).toBe(true);
   });
@@ -95,16 +98,22 @@ describe('waiting for block tiles', () => {
   test('a source that unmounts mid-switch and mounts again ends the wait', async () => {
     requestBlockTiles(doc);
     const ready = blockTilesReady(doc);
-    setBlockTilesInView(undefined); // the unmount
     expect(await settled(ready)).toBe(false);
-    setBlockTilesInView(COMBINED); // the source mounts on the combined archive
+    inView(COMBINED); // the source mounts again, on the combined archive
     expect(await settled(ready)).toBe(true);
   });
 
   test('a source that left the combined archive is waited for again', async () => {
-    setBlockTilesInView(COMBINED);
-    setBlockTilesInView(undefined);
+    inView(COMBINED)();
     expect(await settled(blockTilesReady(doc))).toBe(false);
+  });
+
+  test("a second map unmounting leaves the main map's tiles in view", async () => {
+    inView(COMBINED); // the main map
+    const closeSideBySide = inView(COMBINED);
+    closeSideBySide();
+    closeSideBySide(); // a repeated cleanup removes nothing more
+    expect(await settled(blockTilesReady(doc))).toBe(true);
   });
 });
 
@@ -256,12 +265,12 @@ describe('a shatter whose plan is left during its wait', () => {
       mapLock: {isLocked: true, reason: 'Saving map'},
     } as any);
 
-  test('a timeout leaves the open plan alone', async () => {
+  test('the end of the wait leaves the open plan alone', async () => {
     jest.useFakeTimers();
     const shatter = start();
     await Promise.resolve();
     openAnotherPlan();
-    jest.advanceTimersByTime(20_000);
+    jest.advanceTimersByTime(3_000);
     await shatter;
     jest.useRealTimers();
     expect(useMapStore.getState().notification).toBeNull();
@@ -276,7 +285,7 @@ describe('a shatter whose plan is left during its wait', () => {
           sendEdges = () => resolve([{parent_path: 'vtd:A', child_path: 'a1'}]);
         })
     );
-    setBlockTilesInView(COMBINED);
+    inView(COMBINED);
     const shatter = start();
     openAnotherPlan();
     const before = useAssignmentsStore.getState().shatterIds;
@@ -287,11 +296,11 @@ describe('a shatter whose plan is left during its wait', () => {
   });
 });
 
-describe('a shatter whose block tiles never arrive', () => {
+describe('a shatter whose block tiles are slow', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  test('unlocks the map after 20 seconds and says the blocks are still loading', async () => {
+  test('goes ahead after 3 seconds, and the blocks show as loading until they arrive', async () => {
     useMapStore.setState({
       mapDocument: {...doc, districtr_map_slug: 'mt_test'} as any,
       mapLock: null,
@@ -302,7 +311,7 @@ describe('a shatter whose block tiles never arrive', () => {
     expect(useMapStore.getState().mapLock).toEqual({isLocked: true, reason: 'Breaking districts'});
     expect(useBlockTilesStore.getState().combinedFor).toBe('d1');
 
-    jest.advanceTimersByTime(19_999);
+    jest.advanceTimersByTime(2_999);
     await Promise.resolve();
     expect(useMapStore.getState().mapLock).not.toBeNull();
 
@@ -310,7 +319,11 @@ describe('a shatter whose block tiles never arrive', () => {
     await shatter;
     const {mapLock, notification} = useMapStore.getState();
     expect(mapLock).toBeNull();
-    expect(notification?.id).toStartWith('break-patchShatter-no-block-tiles-mt_test-d1');
-    expect(notification?.message).toContain('still loading');
+    expect(notification).toBeNull();
+    expect(useAssignmentsStore.getState().shatterIds.parents.has('vtd:A')).toBe(true);
+    expect(blockTilesPending(useBlockTilesStore.getState(), doc)).toBe(true);
+
+    inView(COMBINED);
+    expect(blockTilesPending(useBlockTilesStore.getState(), doc)).toBe(false);
   });
 });

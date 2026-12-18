@@ -9,9 +9,15 @@ import {blocksTilesUrl, splitsTiles} from '@constants/map/sources';
  * shatter, and tells the shatter when the tiles in view come from it.
  */
 
-/** The document whose source has moved to the combined archive. It stays there, so
- * undoing the last shatter leaves the source as it is. */
-export const useBlockTilesStore = create<{combinedFor?: string}>(() => ({}));
+export const useBlockTilesStore = create<{
+  /** The document whose source has moved to the combined archive. It stays there, so
+   * undoing the last shatter leaves the source as it is. */
+  combinedFor?: string;
+  /** The combined archive's url once per block source whose tiles in view come from it.
+   * More than one map can mount a block source (the main map and the side-by-side
+   * demographic map), so each adds its own entry and removes only that one. */
+  urlsInView: string[];
+}>(() => ({urlsInView: []}));
 
 /** Moves the document's block source to the combined archive. Callers ask when blocks
  * are about to be needed: the Break tool is selected, a shatter starts, or the plan has
@@ -24,29 +30,49 @@ export const requestBlockTiles = (
   useBlockTilesStore.setState({combinedFor: mapDocument.document_id});
 };
 
-// The combined archive's url while the tiles in view come from it. BlockSource sets it
-// for the url its source is on, and clears it when that url changes or the source
-// unmounts. A shatter waits on the url, whichever document or mount put the source on it.
-let urlInView: string | undefined;
-let waiting: {url: string; resolve: () => void}[] = [];
+/** Records that a block source's tiles in view come from `url`. Returns the function that
+ * removes the record, for when that source changes url or unmounts. */
+export const addBlockTilesInView = (url: string) => {
+  useBlockTilesStore.setState(state => ({urlsInView: [...state.urlsInView, url]}));
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    useBlockTilesStore.setState(state => {
+      const index = state.urlsInView.indexOf(url);
+      return {urlsInView: state.urlsInView.filter((_, i) => i !== index)};
+    });
+  };
+};
 
-export const setBlockTilesInView = (url: string | undefined) => {
-  urlInView = url;
-  const arrived = waiting.filter(wait => wait.url === url);
-  waiting = waiting.filter(wait => wait.url !== url);
-  arrived.forEach(wait => wait.resolve());
+type TilesDocument = {tiles_s3_path?: string | null; child_layer?: string | null};
+
+/** The combined archive's url when the document's blocks come from it, else undefined. */
+const combinedUrl = (mapDocument: TilesDocument) =>
+  mapDocument.tiles_s3_path && splitsTiles(mapDocument)
+    ? blocksTilesUrl(mapDocument.tiles_s3_path)
+    : undefined;
+
+/** Whether the document's blocks are still on their way to the tiles in view. */
+export const blockTilesPending = (
+  state: {urlsInView: string[]},
+  mapDocument: TilesDocument | null | undefined
+) => {
+  const url = mapDocument && combinedUrl(mapDocument);
+  return !!url && !state.urlsInView.includes(url);
 };
 
 /** Resolves once the tiles in view come from the document's combined archive. */
-export const blockTilesReady = (mapDocument: {
-  tiles_s3_path?: string | null;
-  child_layer?: string | null;
-}) => {
-  if (!mapDocument.tiles_s3_path || !splitsTiles(mapDocument)) return Promise.resolve();
-  const url = blocksTilesUrl(mapDocument.tiles_s3_path);
-  if (urlInView === url) return Promise.resolve();
-  return new Promise<void>(resolve => waiting.push({url, resolve}));
-};
+export const blockTilesReady = (mapDocument: TilesDocument) =>
+  new Promise<void>(resolve => {
+    const ready = () => !blockTilesPending(useBlockTilesStore.getState(), mapDocument);
+    if (ready()) return resolve();
+    const unsubscribe = useBlockTilesStore.subscribe(() => {
+      if (!ready()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
 
 // Delay before each retry of a failed TileJSON; the last one repeats.
 const TILEJSON_RETRY_MS = [1000, 3000, 9000, 15000];
