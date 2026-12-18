@@ -16,10 +16,10 @@ const {blocksTilesUrl, isBlocksTilesUrl, parentTilesPath, splitsTiles} = await i
   '@constants/map/sources'
 );
 const {
+  addBlockTilesInView,
   blockTilesReady,
   followBlockTiles,
   requestBlockTiles,
-  setBlockTilesInView,
   useBlockTilesStore,
 } = await import('./blockTiles');
 const {useMapStore} = await import('@/app/store/mapStore');
@@ -39,8 +39,18 @@ const settled = async (promise: Promise<unknown>) => {
   return done;
 };
 
+// Each call stands for one block source whose tiles in view come from `url`; it returns
+// that source's unmount.
+let unmounts: (() => void)[] = [];
+const inView = (url: string) => {
+  const unmount = addBlockTilesInView(url);
+  unmounts.push(unmount);
+  return unmount;
+};
+
 beforeEach(() => {
-  setBlockTilesInView(undefined);
+  unmounts.forEach(unmount => unmount());
+  unmounts = [];
   useBlockTilesStore.setState({combinedFor: undefined});
 });
 
@@ -80,14 +90,14 @@ describe('waiting for block tiles', () => {
   test('the wait ends when the combined archive comes into view', async () => {
     const ready = blockTilesReady(doc);
     expect(await settled(ready)).toBe(false);
-    setBlockTilesInView(PARENT);
+    inView(PARENT);
     expect(await settled(ready)).toBe(false);
-    setBlockTilesInView(COMBINED);
+    inView(COMBINED);
     expect(await settled(ready)).toBe(true);
   });
 
   test('another document on a tileset already in view is ready at once', async () => {
-    setBlockTilesInView(COMBINED);
+    inView(COMBINED);
     requestBlockTiles({...doc, document_id: 'd2'});
     expect(await settled(blockTilesReady({...doc, document_id: 'd2'}))).toBe(true);
   });
@@ -95,16 +105,22 @@ describe('waiting for block tiles', () => {
   test('a source that unmounts mid-switch and mounts again ends the wait', async () => {
     requestBlockTiles(doc);
     const ready = blockTilesReady(doc);
-    setBlockTilesInView(undefined); // the unmount
     expect(await settled(ready)).toBe(false);
-    setBlockTilesInView(COMBINED); // the source mounts on the combined archive
+    inView(COMBINED); // the source mounts again, on the combined archive
     expect(await settled(ready)).toBe(true);
   });
 
   test('a source that left the combined archive is waited for again', async () => {
-    setBlockTilesInView(COMBINED);
-    setBlockTilesInView(undefined);
+    inView(COMBINED)();
     expect(await settled(blockTilesReady(doc))).toBe(false);
+  });
+
+  test("a second map unmounting leaves the main map's tiles in view", async () => {
+    inView(COMBINED); // the main map
+    const closeSideBySide = inView(COMBINED);
+    closeSideBySide();
+    closeSideBySide(); // a repeated cleanup removes nothing more
+    expect(await settled(blockTilesReady(doc))).toBe(true);
   });
 });
 
@@ -276,7 +292,7 @@ describe('a shatter whose plan is left during its wait', () => {
           sendEdges = () => resolve([{parent_path: 'vtd:A', child_path: 'a1'}]);
         })
     );
-    setBlockTilesInView(COMBINED);
+    inView(COMBINED);
     const shatter = start();
     openAnotherPlan();
     const before = useAssignmentsStore.getState().shatterIds;
