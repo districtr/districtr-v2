@@ -205,6 +205,51 @@ Other things the spike found:
 
 The Phase 0 test was that both functions verify, the rewrites stay readable, and a check takes under a minute. All three hold.
 
+### Spike 2, the heal core
+
+The state change of heal now lives in `utils/map/planState.ts` as `healParents`, and it verifies. `healParentsIfAllChildrenInSameZone` in the store builds its working copies as before, passes them to `healParents`, and then makes the `setFeatureState` and `GeometryWorker.removeGeometries` calls from the list of healed units it gets back. The same-zone check moved there too, as `sameZone`. `checkIfSameZone` keeps its signature and calls it.
+
+`bun run verify` now checks both files. `planState.ts` reports 53 Dafny checks with 0 errors.
+
+What is proven, for every plan that follows rules 1 to 5 and has no district numbered 0:
+
+- The plan `healParents` returns follows rules 1 to 5 and has no district numbered 0. This is theorem 5 of the plan for heal.
+- Every block the plan lists for a healed unit had an entry, and that entry was the district the unit now has. This is rule 7 for heal, for the blocks the plan lists.
+- A healed unit is no longer broken up, and its blocks have no entry.
+- No other entry changed, every unit that did not heal keeps its blocks, and no unit is newly broken up.
+- Each healed unit was one of the ids asked for, and is returned with the blocks it had.
+- `sameZone` answers "heal" only when every id that has an entry has the same one, and it returns that entry.
+
+What the proof requires of the caller, as `//@ requires` lines:
+
+- Rules 1 to 5. Rule 5 here says that every block the plan lists has an entry. It is needed for the second result above. On this branch `sameZone` skips a block with no entry, so the blocks `[missing, 1]` heal into district 1 and the claim is false for them. PR #907 makes a missing entry count as unassigned. After it lands, this precondition can go if the claim is reworded to read a missing entry as unassigned.
+- No district numbered 0. `sameZone` returns `zone || null`, which turns district 0 into unassigned. This is the lower half of rule 6.
+
+What the proof does not cover:
+
+- Which units heal. It says what holds of a unit that healed, and does not say that every unit whose blocks agree does heal.
+- A plan that breaks the rules going in, such as a loaded plan with a unit saved both whole and as blocks. Heal runs on it as before, and nothing here is proven about the result.
+- Whether a unit's block list is complete. A plan that lists only some of a unit's blocks meets every `//@ requires` line. If the listed blocks share a district, heal makes the unit whole in that district, which moves the unlisted blocks' population there. The server's `_heal_or_fill` heals a unit only when every block in its graph is present. The load check fetches block lists only after its cheap local pass finds something, so such a plan usually loads unflagged.
+- The store action around `healParents`: the copies it makes, the map and worker calls, and `set()`.
+- That the caller stops using the plan it passed in. `healParents` edits the collections it is given and returns them, so at runtime the returned plan is the same object. `lsc` models the edits as a private copy. In the contract, `plan` means the plan as passed in, before the edits, and `===` between two Sets compares their members. Read as JavaScript, some of the `//@ ensures` lines contradict each other. Read as the model, they do not.
+- The order of the healed list. `lsc` models a loop over a Set as a loop over its members in an unknown order.
+
+What needed rewriting:
+
+- `forEach` became `for..of`, as expected.
+- The five collections are passed as one object, so that the function can return them.
+- `sameZone` takes a Set only. For a parameter typed `Set<string> | string[]`, `lsc` generates Dafny that does not type-check.
+- The store action dropped two Sets it filled and never read.
+
+Behaviour is unchanged. `bun run test` passes 291 of 291: the 290 from before, with the store's heal tests untouched, and one new test of `healParents` that needs no fake map. The store makes the same copies as before and no new pass over the plan.
+
+Other things this spike found:
+
+- The contract is 8 `//@ requires` lines and 16 `//@ ensures` lines on a 20-line function. The rules appear twice, once for the plan going in and once for the plan coming out, because the annotation language has no way to name a condition.
+- The proof is 147 hand-written lines of Dafny: 9 loop invariants, 7 definitions and 3 lemmas. One lemma timed out as a single query. It passes in 2 seconds when Dafny checks each part separately, which one attribute on that lemma asks for.
+- `bun run verify` now takes about 11 seconds for both files, most of it on `healParents`. Dafny's limit is 30 seconds per function. The proofs also passed under 10 other solver seeds.
+- `Map.get` on `Map<string, number | null>` came out with three cases (missing, null, a number), which is what the same-zone check needs. Spike 1 found that the `NullableZone` alias loses this.
+
 ## Risks
 
 - LemmaScript is a 0.6 tech preview, and one author wrote every commit on the first page of its history. Its own guide says to expect unsupported methods and generated Dafny that fails to typecheck. The exit cost is low because the annotations are comments.

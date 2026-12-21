@@ -9,7 +9,7 @@ import {healBlockViewParentsBeforeSave, useMapStore} from './mapStore';
 import {useDemographyStore} from './demography/demographyStore';
 import {BLOCK_SOURCE_ID} from '../constants/map/layerIds';
 import {ConflictContext} from '@constants/document/sync';
-import {checkIfSameZone} from '../utils/map/checkIfSameZone';
+import {healParents} from '../utils/map/planState';
 import {formatAssignmentsFromDocument} from '../utils/map/formatAssignments';
 import {getAssignments} from '../utils/api/apiHandlers/getAssignments';
 import {MapGeoJSONFeature} from 'maplibre-gl';
@@ -568,46 +568,32 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
     const state = get();
     const mapStoreState = useMapStore.getState();
     const parentIds = _parentIds ?? state.shatterIds.parents;
-    // Work on copies of the store's collections: the render subscribers and undo
-    // history hold the current ones as their "previous" state, and renderShatter
-    // only clears a healed parent's highlight if its previous parents still list it.
-    const shatterIds = _shatterIds ?? {
-      parents: new Set(state.shatterIds.parents),
-      children: new Set(state.shatterIds.children),
-    };
-    const zoneAssignments = _zoneAssignments ?? new Map(state.zoneAssignments);
-    const parentToChild = _parentToChild ?? new Map(state.parentToChild);
-    const childToParent = _childToParent ?? new Map(state.childToParent);
     const mapRef = _mapRef ?? mapStoreState.getMapRef();
     const mapDocument = _mapDocument ?? mapStoreState.mapDocument;
 
     if (!mapRef || !mapDocument) return;
 
-    const healedParents: Array<{
-      parentId: string;
-      zone: NullableZone;
-      children: Set<string>;
-    }> = [];
+    // Work on copies of the store's collections: the render subscribers and undo
+    // history hold the current ones as their "previous" state, and renderShatter
+    // only clears a healed parent's highlight if its previous parents still list it.
+    // healParents edits these in place and hands them back.
+    const {plan, healed} = healParents(
+      {
+        zoneAssignments: _zoneAssignments ?? new Map(state.zoneAssignments),
+        shatterIds: _shatterIds ?? {
+          parents: new Set(state.shatterIds.parents),
+          children: new Set(state.shatterIds.children),
+        },
+        parentToChild: _parentToChild ?? new Map(state.parentToChild),
+        childToParent: _childToParent ?? new Map(state.childToParent),
+      },
+      parentIds
+    );
+    const {zoneAssignments, shatterIds, parentToChild, childToParent} = plan;
 
-    parentIds.forEach(parentId => {
-      const children = parentToChild.get(parentId);
-      if (!children || !children.size) return;
-      const {shouldHeal, zone} = checkIfSameZone(children, zoneAssignments);
-      if (shouldHeal) {
-        healedParents.push({parentId, zone, children: new Set(children)});
-      }
-    });
-
-    const healedChildIds = new Set<string>();
-    const healedParentIds = new Set<string>();
-
-    healedParents.forEach(({parentId, zone, children}) => {
-      healedParentIds.add(parentId);
+    // The map and the geometry worker follow the state change.
+    healed.forEach(({parentId, zone, children}) => {
       children.forEach(childId => {
-        healedChildIds.add(childId);
-        zoneAssignments.delete(childId);
-        shatterIds.children.delete(childId);
-        childToParent.delete(childId);
         if (mapRef && mapDocument.child_layer) {
           mapRef.setFeatureState(
             {
@@ -621,9 +607,6 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
           );
         }
       });
-      parentToChild.delete(parentId);
-      shatterIds.parents.delete(parentId);
-      zoneAssignments.set(parentId, zone);
       if (mapRef && mapDocument.parent_layer) {
         mapRef.setFeatureState(
           {
