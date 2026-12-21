@@ -11,6 +11,7 @@ const clean: LocalCopy = {
 };
 const edited = {...clean, clientLastUpdated: 'T3'};
 const older = {...clean, updatedMs: 1000};
+const newer = {...clean, updatedMs: 3000};
 const unfetched = {...clean, shouldFetchAssignments: true};
 
 type Row = [
@@ -41,6 +42,7 @@ const rows: Row[] = [
     {kind: 'local', hasLocalEdits: true},
   ],
   ['no server copy, on an explicit remote fetch', 'remote', false, null, clean, {kind: 'error'}],
+  ['a public document the server does not have', 'auto', true, null, null, {kind: 'error'}],
   ['a public document', 'auto', true, remote, null, {kind: 'public'}],
   [
     'a public document, on an explicit remote fetch',
@@ -60,7 +62,9 @@ const rows: Row[] = [
     {kind: 'remote'},
   ],
   ['a local copy without its assignments', 'auto', false, remote, unfetched, {kind: 'remote'}],
-  ['a local copy from another save', 'auto', false, remote, older, {kind: 'conflict'}],
+  ['a local copy older than the server copy', 'auto', false, remote, older, {kind: 'conflict'}],
+  // The server's copy can move back (a restore). Merging here would let local edits win silently.
+  ['a local copy newer than the server copy', 'auto', false, remote, newer, {kind: 'conflict'}],
   [
     'a clean local copy from the same save',
     'auto',

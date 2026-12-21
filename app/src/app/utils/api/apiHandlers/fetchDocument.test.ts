@@ -120,6 +120,12 @@ const cases: Case[] = [
     expected: {ok: false, error: 'Document not found'},
   },
   {
+    name: 'a public id that is not found is an error',
+    id: PUBLIC_ID,
+    remote: notFound(),
+    expected: {ok: false, error: 'Document not found'},
+  },
+  {
     name: 'a public district document loads without its assignments',
     id: PUBLIC_ID,
     remote: found(),
@@ -195,6 +201,21 @@ const cases: Case[] = [
         localLastUpdated: '2026-01-01T00:00:00.000Z',
         serverDocument: serverDoc(),
         serverLastUpdated: SAVED,
+      },
+    },
+  },
+  {
+    name: 'a local copy newer than the server copy is a conflict too',
+    remote: found(serverDoc({updated_at: EARLIER})),
+    local: localCopy(),
+    expected: {
+      ok: false,
+      error: `Cloud Save Conflict: This document was updated at ${new Date(EARLIER)} and your last updates are from ${new Date(SAVED)}.`,
+      response: {
+        localDocument: localCopy().document_metadata,
+        localLastUpdated: SAVED,
+        serverDocument: serverDoc({updated_at: EARLIER}),
+        serverLastUpdated: '2026-01-01T00:00:00.000Z',
       },
     },
   },
