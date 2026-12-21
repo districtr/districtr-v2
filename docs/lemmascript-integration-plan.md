@@ -250,6 +250,39 @@ Other things this spike found:
 - `bun run verify` now takes about 11 seconds for both files, most of it on `healParents`. Dafny's limit is 30 seconds per function. The proofs also passed under 10 other solver seeds.
 - `Map.get` on `Map<string, number | null>` came out with three cases (missing, null, a number), which is what the same-zone check needs. Spike 1 found that the `NullableZone` alias loses this.
 
+### Spike 3, the load decision
+
+`fetchDocument` now gathers its inputs, asks a sync `decideLoad` which copy to load, and runs a `switch` on the answer. `decideLoad` lives in `utils/api/apiHandlers/decideLoad.ts`. It takes the `source` argument, whether the id is public, the server copy's `updated_at` in milliseconds (or `null` when the metadata fetch failed), and four fields of the browser's copy (or `null` when there is none). It returns one of six outcomes: `error`, `local`, `public`, `remote`, `conflict` and `merge`. The plan counted seven because `merge` carries `hasLocalEdits`, which says whether the local document or the server's wins.
+
+What is proven, for every input:
+
+- An explicit remote fetch (`source === 'remote'`) never returns `local` or `merge`, the two outcomes that load the browser's assignments.
+- Two copies with equal `updated_at` never produce `conflict`.
+- In `local` and `merge`, `hasLocalEdits` equals `clientLastUpdated !== updated_at`.
+- `conflict` and `merge` only happen when both copies exist, `local` only when the browser's copy exists, and `public` and `remote` only when the server's copy exists. `fetchDocument` relies on these for its non-null assertions.
+
+These are five `//@ ensures` lines, and Dafny proves all of them from the function body. The lemma body is empty, so the proof file has no hand-written lines.
+
+What is assumed or required:
+
+- Nothing inside the module. It has no `//@ requires`, no `//@ extern` and no `//@ assume`.
+- The proof stops at `decideLoad`'s inputs. `fetchDocument` still parses the dates, computes the milliseconds and acts on the outcome, and no proof covers that code.
+- An `updated_at` that does not parse is `NaN` in JavaScript, and the model has no `NaN`. In JavaScript `NaN` differs from itself, so the decision is `conflict`, and `fetchDocument` then throws a `RangeError` from `toISOString`. `dev` throws the same error from its timestamp comparison.
+
+What needed rewriting:
+
+- `fetchDocument` compared the two timestamps as `toISOString()` strings. `decideLoad` compares them as `getTime()` numbers, because `Date` is outside the model. The two comparisons agree for every date that parses.
+- `fetchDocument` was a chain of early returns. It is now one `switch` with six cases, and its commented-out `console.log` lines are gone.
+- The `isPublic && remoteIsNewer` condition did not move into `decideLoad`. It could never be true, and PR #907 removes it from `dev`, so this file will conflict with that PR.
+
+`lsc` modelled everything in the module as written: a string-literal union, two record types, a tagged union, and narrowing on `=== null` across early returns. Generation and checking take about 2.6 seconds for this file. `bun run verify` takes about 12 seconds for all three files, and `planState.ts` accounts for most of it.
+
+Did the proofs add anything the table test did not? Not much, for a function this small. `decideLoad.test.ts` has 14 rows and covers every outcome. I broke the function two ways (dropping the `source !== 'remote'` guard, and flipping the timestamp comparison), and both the table test and `lsc check` failed each time. The proofs add two things. The claims hold for every input and not only the 14 listed. The contracts about which copies exist back the non-null assertions in `fetchDocument`, which the table test does not check.
+
+Review found two bugs that the first 12 rows missed. Changing the conflict test from `!==` to `<` passed every test and still verified, because no contract says a merge needs equal timestamps and no row had a local copy newer than the server's. Moving the public check above the missing-server check passed every test, though the proof caught it. Two rows in each test file now cover both. No CI job runs the proofs yet, so the tests are the only guard a PR gets.
+
+Neither the proofs nor the table test show that the rewrite kept `fetchDocument`'s behaviour, and `fetchDocument` had no test file. This spike adds `fetchDocument.test.ts`. Its 18 cases pin the whole returned value for each outcome, and they pass against `dev`'s `fetchDocument` as well as the rewritten one. I also ran a throwaway test of both versions over 5,952 combinations of inputs, including dates that do not parse and failed assignment fetches. Every result matched, and so did the number of assignment fetches. The throwaway test is not in the PR.
+
 ## Risks
 
 - LemmaScript is a 0.6 tech preview, and one author wrote every commit on the first page of its history. Its own guide says to expect unsupported methods and generated Dafny that fails to typecheck. The exit cost is low because the annotations are comments.
