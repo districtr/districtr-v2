@@ -61,6 +61,15 @@ beforeEach(() => {
 });
 afterEach(() => mock.restore());
 
+describe('painting an unassigned unit', () => {
+  test('stamps only district numbers in zonesLastUpdated', () => {
+    useAssignmentsStore.setState({zonesLastUpdated: new Map()});
+    // Q is whole and unassigned, so the map holds no zone for it.
+    stroke([feature('Q', 'vtds')], 1);
+    expect([...useAssignmentsStore.getState().zonesLastUpdated.keys()]).toEqual([1]);
+  });
+});
+
 describe('painting after a heal', () => {
   test("doesn't assign a healed unit's blocks that paint sources still return", () => {
     // Painting b2 into district 1 heals P into one unit.

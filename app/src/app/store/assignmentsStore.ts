@@ -474,7 +474,7 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
         false;
       if (shouldSkip) return;
       accumulatedAssignments.set(id, zone);
-      zonesLastUpdated.set(prevAssignment, timestamp);
+      prevAssignment && zonesLastUpdated.set(prevAssignment, timestamp);
       // TODO: Tiles should have population values as numbers, not strings
       const popValue = parseInt(feature.properties?.total_pop_20);
       if (!isNaN(popValue)) {
@@ -881,7 +881,23 @@ export const useAssignmentsStore = createWithFullMiddlewares<AssignmentsStore>(
       parentToChild.delete(parent);
       shatterIds.parents.delete(parent);
     });
-    dropAssignments.forEach(id => zoneAssignments.delete(id));
+    dropAssignments.forEach(id => {
+      zoneAssignments.delete(id);
+      // A dropped block also leaves its unit's block list. Left listed with no
+      // entry, it is unassigned to everything except the lists.
+      const parent = childToParent.get(id);
+      if (parent === undefined) return;
+      removedBlocks.push(id);
+      shatterIds.children.delete(id);
+      childToParent.delete(id);
+      const blocks = parentToChild.get(parent);
+      blocks?.delete(id);
+      // A unit with no blocks left is whole again.
+      if (!blocks?.size) {
+        parentToChild.delete(parent);
+        shatterIds.parents.delete(parent);
+      }
+    });
 
     const clientLastUpdated = new Date().toISOString();
     set({

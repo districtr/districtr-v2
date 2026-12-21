@@ -269,6 +269,32 @@ describe('repairAssignments', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  test('a dropped block leaves its unit’s block list; a unit left with none is whole', () => {
+    const st = districtState();
+    // g1 is listed under vtd:A beside a1, and vtd:C's only block is g2. Neither
+    // block has a demography row.
+    st.zoneAssignments.set('g1', 2).set('g2', 4);
+    st.shatterIds.parents.add('vtd:C');
+    st.shatterIds.children.add('g1').add('g2');
+    st.parentToChild.get('vtd:A')!.add('g1');
+    st.parentToChild.set('vtd:C', new Set(['g2']));
+    st.childToParent.set('g1', 'vtd:A').set('g2', 'vtd:C');
+    useAssignmentsStore.setState(st as any);
+    demographyService.unmatchedPaths = ['ghost', 'g1', 'g2'];
+    populationLoadedFor(st.shatterIds.parents);
+    const seen = {...repairIssues, unmatched: ['ghost', 'g1', 'g2']};
+    expect(useAssignmentsStore.getState().applyAssignmentRepair(seen, choices)).toEqual({
+      applied: true,
+    });
+    const s = useAssignmentsStore.getState();
+    expect(Object.fromEntries(s.zoneAssignments)).toEqual({a1: 2, a2: 1, 'vtd:B': 3});
+    expect([...s.shatterIds.parents]).toEqual(['vtd:A']);
+    expect([...s.shatterIds.children].sort()).toEqual(['a1', 'a2']);
+    expect([...s.childToParent.keys()].sort()).toEqual(['a1', 'a2']);
+    expect([...s.parentToChild.keys()]).toEqual(['vtd:A']);
+    expect([...s.parentToChild.get('vtd:A')!].sort()).toEqual(['a1', 'a2']);
+  });
+
   test('the store re-checks issues against its own state, so a repeat is a no-op', () => {
     useAssignmentsStore.setState(districtState() as any);
     demographyService.unmatchedPaths = ['ghost'];

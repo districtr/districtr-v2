@@ -16,11 +16,12 @@ export const checkIfSameZone = (
   let zone: NullableZone | undefined = undefined;
   let shouldHeal = true;
   for (const id of idsToCheck) {
-    const assigment = zoneAssignments.get(id);
+    // An id with no entry is unassigned, as in touchedZones and the server's heal.
+    const assigment = zoneAssignments.get(id) ?? null;
     if (zone === undefined) {
       zone = assigment;
     }
-    if (assigment !== undefined && assigment !== zone) {
+    if (assigment !== zone) {
       shouldHeal = false;
       break;
     }
