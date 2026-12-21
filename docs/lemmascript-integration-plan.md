@@ -273,11 +273,11 @@ What needed rewriting:
 - `fetchDocument` was a chain of early returns. It is now one `switch` with six cases, and its commented-out `console.log` lines are gone.
 - The `isPublic && remoteIsNewer` condition did not move into `decideLoad`. It could never be true, and PR #907 removes it from `dev`, so this file will conflict with that PR.
 
-`lsc` modelled everything in the module as written: a string-literal union, two record types, a tagged union, and narrowing on `=== null` across early returns. Generation and checking take about 2.6 seconds for this file. `bun run verify` takes about 3 seconds for both files.
+`lsc` modelled everything in the module as written: a string-literal union, two record types, a tagged union, and narrowing on `=== null` across early returns. Generation and checking take about 2.6 seconds for this file. `bun run verify` takes about 12 seconds for all three files, and `planState.ts` accounts for most of it.
 
 Did the proofs add anything the table test did not? Not much, for a function this small. `decideLoad.test.ts` has 12 rows and covers every outcome. I broke the function two ways (dropping the `source !== 'remote'` guard, and flipping the timestamp comparison), and both the table test and `lsc check` failed each time. The proofs add two things. The claims hold for every input and not only the 12 listed. The contracts about which copies exist back the non-null assertions in `fetchDocument`, which the table test does not check.
 
-`fetchDocument` has no test file, and neither the proofs nor the table test show that the rewrite kept its behaviour. I checked that with a throwaway test that ran `dev`'s `fetchDocument` and the rewritten one over 5,952 combinations of inputs, including dates that do not parse and failed assignment fetches. Every result matched, and so did the number of assignment fetches. That test is not in the PR.
+Neither the proofs nor the table test show that the rewrite kept `fetchDocument`'s behaviour, and `fetchDocument` had no test file. This spike adds `fetchDocument.test.ts`. Its 16 cases pin the whole returned value for each outcome, and they pass against `dev`'s `fetchDocument` as well as the rewritten one. I also ran a throwaway test of both versions over 5,952 combinations of inputs, including dates that do not parse and failed assignment fetches. Every result matched, and so did the number of assignment fetches. The throwaway test is not in the PR.
 
 ## Risks
 
