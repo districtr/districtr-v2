@@ -35,8 +35,8 @@ These limits shape the plan:
 - `Map`, `Set` and arrays are immutable values compared by structure. The model has no reference identity and no Map iteration order, and it rejects mutation through a live alias.
 - The supported array methods are `map`, `filter`, `some`, `every`, `find` and `findIndex` with inline arrows. The docs do not list `forEach`, `flatMap`, `splice` or `Object.entries`, and they exclude destructuring in arrow parameters. This codebase uses all of those, so expect small rewrites to `for..of` loops.
 - A file opts in one function at a time. Once a function carries `//@ verify`, `lsc` checks only marked functions, and calls into unmarked code become assumptions.
-- A passing check certifies the generated Dafny model. It trusts the translator and every `extern` or `assume`.
-- The project expects agents to write the proofs. It ships agent instructions and a skills package. Proof additions live in a `.dfy` file beside a regenerable `.dfy.gen`, and `lsc check` fails when the generated file is stale.
+- A passing check certifies the `.dfy` proof file, which is the generated Dafny plus the lines added by hand. It trusts the translator and every `extern` or `assume`.
+- The project expects agents to write the proofs. It ships agent instructions and a skills package. Proof additions live in a `.dfy` file beside a regenerable `.dfy.gen`. `lsc check` regenerates the `.dfy.gen` and checks that the `.dfy` only adds lines to it. It does not check that the added lines are proof, which the spike results cover.
 
 LemmaScript's published case studies match this plan's main target. Two of them (talktimer and collab-todo) keep a verified `domain.ts` reducer that React imports, and prove that every action preserves an invariant. In collab-todo that is 16 conjuncts over 28 actions, in 123 Dafny lemmas.
 
@@ -78,7 +78,7 @@ Twins. Four pieces of logic exist once in TypeScript and once in Python, and the
 |---|---|---|
 | `hashAssignments` | `assignments_count_and_hash` | The canonical string and its SHA-256 |
 | `sanitizeCommunityName` | `sanitize_community_name` | The Unicode cleaning and the length cap |
-| `findLabelConflict`, `aliasesWithin` | `clean_zone_aliases` | The uniqueness and range rules for labels |
+| `findLabelConflict`, `aliasesWithin` | `check_zone_labels_for_plan` | The uniqueness and range rules for labels |
 | `checkIfSameZone` and heal | `_heal_or_fill` | When a broken-up unit becomes whole again |
 
 Preconditions stated in comments. Some pure helpers are correct only for some inputs and say so in prose. `swapsToDropLastRows` needs "a full panel order". `findLabelConflict` needs a label that is "already cleaned". `getBreakTarget` needs features "already filtered the way picking a unit is". The types do not carry any of these.
@@ -162,7 +162,7 @@ Phase 1 is the extraction. One refactor PR adds `planState.ts` with behaviour un
 
 Phase 2 is the proofs. Annotate Tier 1 and the Phase 1 module, and land the theorems one PR at a time in the order above. Proofs go under `app/proofs/` (the `proof-dir` setting in `lemmascript.json`), so `src/` gains only comments.
 
-Phase 3 is CI and docs. Add a job that runs `lsc check` only when `planState.ts`, the Tier 1 files or `app/proofs/**` change. Pin the Dafny and LemmaScript versions, and pin LemmaScript's reusable workflow to a commit if we use it. Keep the job advisory until it has stayed quiet for a few weeks. Add it to the `run-quality-gate` skill and record the decision as an ADR.
+Phase 3 is CI and docs. Add a job that runs `lsc check` and then fails if any `.dfy.gen` changed. Run it only when `planState.ts`, the Tier 1 files or `app/proofs/**` change. Pin the Dafny and LemmaScript versions, and pin LemmaScript's reusable workflow to a commit if we use it. Keep the job advisory until it has stayed quiet for a few weeks. Add it to the `run-quality-gate` skill and record the decision as an ADR.
 
 Phase 4 is optional: `decideLoad`, the community store, the label functions and `safeNextPath`.
 
@@ -187,7 +187,7 @@ Answers to the Phase 0 questions:
 |---|---|
 | Which constructs needed rewriting | Two. `moveZoneInOrder` used `splice`, which `lsc` rejects, so it now builds the result from slices. `Number.isInteger` has no model, so `zoneLabels.ts` declares it with `//@ extern` and a body-less `declare function`. The proofs hold for any answer it gives. |
 | Do the existing tests still pass | Yes. `bun run test` passes 290 of 290, the same count as `dev`. |
-| Does `lsc` resolve the `@constants/...` aliases | An import through `@constants/map/zone` and the same import by relative path generate identical Dafny. In both, `NullableZone` comes out as an opaque type, and `lsc` then models `NullableZone \| undefined` with one "none" case for both `null` and `undefined`. A verified module should spell `number \| null` itself. |
+| Does `lsc` resolve the `@constants/...` aliases | An import through `@constants/map/zone` and the same import by relative path generate identical Dafny. In both, `NullableZone` comes out as an opaque type. That is unsound, not only imprecise. `if (z === null) return 1; return 2;` on a `NullableZone` generates `if false then 1 else 2`, and the false contract `\result !== 1` then verifies. A verified module must spell `number \| null` itself. Written inline, it is modelled correctly. |
 | Does `lsc` run under Bun | Yes. `bunx lsc` runs it on Node through its shebang, and `bunx --bun lsc` runs it on Bun. Both verify. |
 | How long does a check take | About 2.5 seconds for this file, generation included. |
 | How readable is the `.dfy` diff | The generated half is a line-for-line copy of the function. The hand-written half is 46 added lines: 12 loop invariants and one predicate for `normalizeZoneOrder`, and 10 assertions for `moveZoneInOrder`. |
@@ -199,7 +199,8 @@ Other things the spike found:
 - `lsc regen` merged a contract change into the proof file once and conflicted once. The conflict came from a hand-written predicate that sat where `lsc` inserted a new function. `lsc` restored the proof file and wrote a `.dfy.merged` file to resolve by hand. Hand-written declarations now go at the end of the proof file.
 - Dafny needed the multiset steps of the permutation proof spelled out one at a time. It did not find them from the two sequence equalities.
 - `lsc` could not translate `touchedZones` as written. It rejects `new Set(map.values())`.
-- The `lemmascript` dev dependency adds 135 packages to the install.
+- `lsc check` stays green when a line is deleted from a verified function. With `seen.add(zone);` removed from `normalizeZoneOrder`, the function keeps repeats and four unit tests fail, and `lsc check` still reports 8 verified. It regenerates the `.dfy.gen` without the line, the line stays in the `.dfy`, and the additions-only rule accepts it there. `lsc regen` run in place of `lsc check` does remove it, and verification then fails as it should. A CI job has to fail when `lsc check` leaves the `.dfy.gen` changed, and that alone does not help if someone commits the new `.dfy.gen` without running `lsc regen`.
+- The `lemmascript` dev dependency adds 141 entries to `bun.lock`. About 110 of them are the Anthropic, AWS and Google SDKs and what they depend on, about 72 MB against about 16 MB for `lsc` and `ts-morph`. They come through `lemmascript-claimcheck`, a hard dependency of `lemmascript`, and `bun run verify` never loads them. They now install in CI (`test-app.yml`) and in the build stage of the production image (`app/Dockerfile`, `bun install --include=dev`). They do not ship, because the final image uses Next's standalone output.
 - Homebrew's Dafny 4.11.0 formula is marked deprecated because it needs .NET 8, with a disable date of 2027-11-10. CI should install Dafny from its release archive.
 
 The Phase 0 test was that both functions verify, the rewrites stay readable, and a check takes under a minute. All three hold.
@@ -208,7 +209,9 @@ The Phase 0 test was that both functions verify, the rewrites stay readable, and
 
 - LemmaScript is a 0.6 tech preview, and one author wrote every commit on the first page of its history. Its own guide says to expect unsupported methods and generated Dafny that fails to typecheck. The exit cost is low because the annotations are comments.
 - Every edit to a verified function needs `lsc regen` and sometimes a proof repair. A contributor without Dafny depends on CI or on an agent. Keeping the verified set small and slow to change limits this cost.
-- A proof is only as good as its contract. Reviewers have to read the `requires` and `ensures` lines as carefully as code. The `.dfy` proof body needs less attention because Dafny checks it.
+- A proof is only as good as its contract. Reviewers have to read the `requires` and `ensures` lines as carefully as code.
+- A passing check does not show that the `.dfy` matches the TypeScript. A line deleted from a verified function stays in the `.dfy` as an addition, and the check stays green (see "Spike results"). Reviewers have to confirm that every line the `.dfy` adds is proof only (`invariant`, `assert`, `ghost`, `lemma`, `decreases` or a comment), and that a line removed from the `.dfy.gen` is also gone from the `.dfy`. A script that rejects any other addition inside a generated body would close this gap, and Phase 3 should add one.
+- `lsc` 0.6.24 proves false contracts for a value typed with an alias of `number | null` (see "Spike results"). This is a soundness bug in the tool. The district assignments are typed `NullableZone`, so every Tier 2 function has to spell `number | null` itself, and a reviewer has to check that it does.
 - The model differs from JavaScript in number range, equality and iteration order. None of the Tier 1 or Tier 2 targets depend on those three, which is part of why I chose them.
 - Phase 1 edits `assignmentsStore.ts` near the paint path. The `map-rendering` skill requires painting to feel synchronous under mouse movement, so the extraction must not add copies or passes at gesture end on a 50,000-unit plan.
 
@@ -217,6 +220,7 @@ The Phase 0 test was that both functions verify, the rewrites stay readable, and
 1. Whether to run the Phase 0 spike.
 2. Whether the Phase 1 extraction is acceptable as a standalone refactor, whatever the spike says.
 3. Whether the CI job starts advisory, as proposed, or required.
+4. Whether `lemmascript` stays in `app/package.json`. The alternative is a small `package.json` and lockfile of its own that only the verify step installs, which keeps the SDKs out of CI and the image build.
 
 ## Noticed while reading
 
