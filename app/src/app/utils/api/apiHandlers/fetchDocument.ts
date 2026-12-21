@@ -105,26 +105,18 @@ export const fetchDocument = async (
     };
   }
 
-  // No local copy, or public document and remote has updates
+  // No local copy, an explicit remote fetch, or a local copy without its assignments
   const remoteTimestamp = new Date(remoteMetadata.response.updated_at);
   const localTimestamp = new Date(
     idbDocument?.document_metadata.updated_at || '1970-01-01T00:00:00Z'
   );
-  const remoteIsNewer = remoteTimestamp && remoteTimestamp > localTimestamp;
-  if (
-    !idbDocument ||
-    (isPublic && remoteIsNewer) ||
-    source === 'remote' ||
-    idbDocument.shouldFetchAssignments === true
-  ) {
+  if (!idbDocument || source === 'remote' || idbDocument.shouldFetchAssignments === true) {
     // console.log('[hydration] Fetching assignments from server', {
     //   reason: !idbDocument
     //     ? 'no IDB'
-    //     : isPublic && remoteIsNewer
-    //       ? 'public+newer'
-    //       : source === 'remote'
-    //         ? 'forced remote'
-    //         : 'shouldFetchAssignments',
+    //     : source === 'remote'
+    //       ? 'forced remote'
+    //       : 'shouldFetchAssignments',
     //   map_type: remoteMetadata.response.map_type,
     // });
     const remoteAssignments = await getAssignments(remoteMetadata.response);
