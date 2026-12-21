@@ -83,6 +83,7 @@ method healParents(plan: PlanState, parentIds: set<string>) returns (res: HealPa
   ensures forall i: nat :: ((i < |res.healed|) ==> !((res.healed[i].parentId in res.plan.parentToChild)))
   ensures forall id :: ((forall i: nat :: ((i < |res.healed|) ==> ((res.healed[i].parentId != id) && !((id in res.healed[i].children))))) ==> (((id in res.plan.zoneAssignments) <==> (id in plan.zoneAssignments)) && ((id in plan.zoneAssignments) ==> (res.plan.zoneAssignments[id] == plan.zoneAssignments[id]))))
   ensures forall p :: ((p in plan.parentToChild) ==> (forall i: nat :: ((i < |res.healed|) ==> (res.healed[i].parentId != p))) ==> ((p in res.plan.parentToChild) && (res.plan.parentToChild[p] == plan.parentToChild[p])))
+  ensures forall p :: ((p in res.plan.parentToChild) ==> (p in plan.parentToChild))
 {
   var plan := plan;
   var healed: seq<HealedUnit> := [];
