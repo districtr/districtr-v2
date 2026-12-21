@@ -37,3 +37,8 @@ next-env.d.ts
 
 # Sentry Config File
 .env.sentry-build-plugin
+
+# LemmaScript: merge state from `lsc regen`, and its local run log
+*.dfy.base
+*.dfy.merged
+/.lemmascript/

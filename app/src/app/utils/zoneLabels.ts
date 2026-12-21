@@ -121,6 +121,11 @@ export const renumberedAliases = (
   return next;
 };
 
+// LemmaScript models every number as an integer, so it has no Number.isInteger.
+// This gives the proofs below an unknown answer to reason over.
+//@ extern Number.isInteger
+declare function isInteger(n: number): boolean;
+
 /**
  * District numbers in panel order. The stored order is cleaned on read: numbers
  * outside 1..numDistricts and repeats are dropped, and missing districts are
@@ -130,6 +135,11 @@ export const normalizeZoneOrder = (
   order: readonly number[] | null | undefined,
   numDistricts: number
 ) => {
+  //@ verify
+  //@ ensures forall(i: nat, i < \result.length ==> 1 <= \result[i] && \result[i] <= numDistricts)
+  //@ ensures forall(i: nat, j: nat, i < j && j < \result.length ==> \result[i] !== \result[j])
+  //@ ensures forall(z: int, 1 <= z && z <= numDistricts ==> \result.includes(z))
+  //@ ensures order != null && forall(i: nat, i < order.length ==> Number.isInteger(order[i]) && 1 <= order[i] && order[i] <= numDistricts) && forall(i: nat, j: nat, i < j && j < order.length ==> order[i] !== order[j]) && forall(z: int, 1 <= z && z <= numDistricts ==> order.includes(z)) ==> \result.length === order.length && forall(i: nat, i < order.length ==> \result[i] === order[i])
   const seen = new Set<number>();
   const zones: number[] = [];
   for (const zone of order ?? []) {
@@ -157,13 +167,15 @@ export const colorsInZoneOrder = (colors: readonly string[], order: readonly num
 
 /** `order` with `zone` moved to the position `target` holds now (a list reorder). */
 export const moveZoneInOrder = (order: readonly number[], zone: number, target: number) => {
+  //@ verify
+  //@ ensures perm(\result, order)
+  //@ ensures order.includes(zone) && order.includes(target) ==> \result[order.indexOf(target)] === zone
   const from = order.indexOf(zone);
   const to = order.indexOf(target);
   if (from === -1 || to === -1 || from === to) return [...order];
-  const next = [...order];
-  next.splice(from, 1);
-  next.splice(to, 0, zone);
-  return next;
+  // Slices instead of splice, which LemmaScript does not model.
+  const rest = [...order.slice(0, from), ...order.slice(from + 1)];
+  return [...rest.slice(0, to), zone, ...rest.slice(to)];
 };
 
 /**
