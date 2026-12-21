@@ -1,7 +1,10 @@
 import {type NullableZone} from '@constants/map/zone';
+import {sameZone} from './planState';
 /**
  * checkIfSameZone
  * Checks if all provided IDs belong to the same zone based on the zone assignments.
+ * The check is `sameZone` in planState.ts, which LemmaScript verifies. It takes a
+ * Set only, because LemmaScript cannot loop over a value that is a Set or an array.
  *
  * @param {Set<string> | string[]} idsToCheck - A set or array of IDs to check against the zone assignments.
  * @param {Map<string, NullableZone>} zoneAssignments - A map of zone assignments where the key is the ID and the value is the assigned zone.
@@ -12,21 +15,4 @@ import {type NullableZone} from '@constants/map/zone';
 export const checkIfSameZone = (
   idsToCheck: Set<string> | string[],
   zoneAssignments: Map<string, NullableZone>
-) => {
-  let zone: NullableZone | undefined = undefined;
-  let shouldHeal = true;
-  for (const id of idsToCheck) {
-    const assigment = zoneAssignments.get(id);
-    if (zone === undefined) {
-      zone = assigment;
-    }
-    if (assigment !== undefined && assigment !== zone) {
-      shouldHeal = false;
-      break;
-    }
-  }
-  return {
-    shouldHeal,
-    zone: zone || null,
-  };
-};
+) => sameZone(idsToCheck instanceof Set ? idsToCheck : new Set(idsToCheck), zoneAssignments);
