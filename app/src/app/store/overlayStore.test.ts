@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, test} from 'bun:test';
 import {useOverlayStore} from './overlayStore';
 import {useMapStore} from './mapStore';
+import {COUNTY_SOURCE_ID} from '@constants/map/layerIds';
 
 const feature = {id: '1714000', geometry: {type: 'Polygon', coordinates: []}};
 const initialMapState = useMapStore.getState();
@@ -74,5 +75,41 @@ describe('setPaintConstraint', () => {
     useOverlayStore.getState().setPaintConstraint('overlay', '1714000');
 
     expect(useOverlayStore.getState().paintConstraint).toBeNull();
+  });
+
+  describe('county mask on a county plan', () => {
+    const setCountyPlanMap = (ids: string[]) =>
+      useMapStore.setState({
+        getMapRef: () => ({
+          querySourceFeatures: () => ids.concat('47001', '09110').map(id => ({...feature, id})),
+        }),
+        mapDocument: {overlays: [], extent_filter: {layer: 'county', ids}},
+      } as any);
+
+    test('ignores a county outside the plan and keeps selection open', () => {
+      setCountyPlanMap(['47037']);
+      useOverlayStore.getState().selectOverlayFeature(COUNTY_SOURCE_ID);
+
+      useOverlayStore.getState().setPaintConstraint(COUNTY_SOURCE_ID, '47001');
+
+      expect(useOverlayStore.getState().paintConstraint).toBeNull();
+      expect(useOverlayStore.getState().selectingLayerId).toBe(COUNTY_SOURCE_ID);
+    });
+
+    test('accepts a county inside the plan', () => {
+      setCountyPlanMap(['47037']);
+
+      useOverlayStore.getState().setPaintConstraint(COUNTY_SOURCE_ID, '47037');
+
+      expect(useOverlayStore.getState().paintConstraint?.featureId).toBe('47037');
+    });
+
+    test('accepts a Connecticut planning region', () => {
+      setCountyPlanMap(['09001']);
+
+      useOverlayStore.getState().setPaintConstraint(COUNTY_SOURCE_ID, '09110');
+
+      expect(useOverlayStore.getState().paintConstraint?.featureId).toBe('09110');
+    });
   });
 });
