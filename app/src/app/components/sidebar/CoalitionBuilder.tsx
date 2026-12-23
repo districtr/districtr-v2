@@ -5,6 +5,7 @@ import {COALITION_GROUPS, CoalitionGroupKey} from '@constants/demography/coaliti
 import {getCoalitionGroupLabel} from '@/app/utils/demography/coalition';
 import {useDemographyStore} from '@/app/store/demography/demographyStore';
 import {useChartStore} from '@/app/store/chartStore';
+import {useMapStore} from '@/app/store/mapStore';
 import {CardCheckbox, ResponsiveCheckboxCards} from '@/app/components/Shared/CardCheckbox';
 import {formatNumber} from '@/app/utils/numbers';
 import {Box, Callout, Flex, Text} from '@radix-ui/themes';
@@ -26,6 +27,8 @@ export const CoalitionBuilder: React.FC<CoalitionBuilderProps> = ({summaryType})
   useDemographyStore(state => state.coalitionHash);
   useDemographyStore(state => state.dataHash);
   useChartStore(state => state.dataUpdateHash);
+  // A county plan's totals cover only its counties.
+  const isCountyPlan = useMapStore(state => !!state.mapDocument?.extent_filter?.ids.length);
 
   const stats = demographyService.getCoalitionUniverseStats(summaryType, coalitionGroups);
   const availableSet = new Set(stats.availableGroups);
@@ -77,7 +80,7 @@ export const CoalitionBuilder: React.FC<CoalitionBuilderProps> = ({summaryType})
           </Text>
           <br />
           <Text size="2" color="gray">
-            Statewide total
+            {isCountyPlan ? 'Plan area total' : 'Statewide total'}
           </Text>
         </Box>
         <Box flexGrow="1">

@@ -770,7 +770,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                             <Text size="2" as="p">
                               The Freedom-To-Vote Test above uses the simplified efficiency gap:
                               seat share minus a target of 50% + 2 × (vote share − 50%), which needs
-                              only statewide totals. The two agree when every district casts the
+                              only plan-wide totals. The two agree when every district casts the
                               same number of votes, and differ as turnout varies between districts.
                             </Text>
                           </HoverCard.Content>
