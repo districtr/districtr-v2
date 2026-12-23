@@ -267,3 +267,35 @@ def test_county_pieces_raises_when_attempts_exhausted(
             county_pieces(ctx)
     finally:
         _cleanup_county_context()
+
+
+def test_county_pieces_keeps_only_plan_counties(
+    client,
+    session: Session,
+    ks_ellis_shatterable_districtr_map,
+    gerrydb_ks_ellis_geos_view,
+):
+    """A plan with an extent_filter lists only its own counties, so the panel's
+    county count and the evaluation export leave out the rest of the state."""
+    resp = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": "ks_ellis_geos",
+            "extent_filter": {"layer": "county", "ids": [_KS_ELLIS_COUNTY]},
+        },
+    )
+    assert resp.status_code == 201
+    document_id = resp.json()["document_id"]
+    _put_assignments(client, document_id, _THREE_ZONE_ASSIGNMENTS)
+    COUNTY_CONTEXT._tables[_KS_ELLIS_TABLE] = CountyTable(
+        populations={_KS_ELLIS_COUNTY: _KS_ELLIS_TOTAL_POP, _KS_PHANTOM_COUNTY: 5000},
+        ideals={},
+    )
+    COUNTY_CONTEXT._name_cache.update(_COUNTY_NAMES)
+    try:
+        ctx = _StubSplitsContext(session, document_id=document_id)
+        result = county_pieces(ctx)
+        assert set(result.keys()) == {_KS_ELLIS_COUNTY}
+        assert result[_KS_ELLIS_COUNTY]["pieces"] == 3
+    finally:
+        _cleanup_county_context()
