@@ -13,11 +13,11 @@ import {useZoomToDistrict} from '@/app/hooks/useZoomToDistrict';
 import {hoverHandlers} from './HoverTrigger';
 import {drawnDistrictCount, isEveryoneAssigned, isPlanComplete} from './planCompleteness';
 import {
-  chambersWithSeatCount,
   formatSignedPeople,
   formatTopToBottom,
   idealSizeExpression,
-  planKindFromSlug,
+  planChambers,
+  planPlaceName,
   planStateName,
   planStructureSentence,
 } from './planBasics';
@@ -42,20 +42,18 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
     },
     staleTime: Infinity,
   });
-  // The chambers whose seat count the plan matches; without the map list, the chamber
-  // the plan's own map is drawn for.
-  const ownKind = planKindFromSlug(mapDocument?.districtr_map_slug);
-  const matchedChambers =
-    planDistricts === null
-      ? []
-      : stateMaps
-        ? chambersWithSeatCount(planDistricts, mapDocument?.statefps, stateMaps)
-        : ownKind === 'other'
-          ? []
-          : [ownKind];
+  const matchedChambers = planChambers(mapDocument ?? {}, stateMaps);
   const structureSentence =
     planDistricts !== null && planDistricts > 0
-      ? planStructureSentence(planDistricts, planStateName(mapDocument?.statefps), matchedChambers)
+      ? planStructureSentence(
+          planDistricts,
+          planPlaceName(
+            planStateName(mapDocument?.statefps),
+            mapDocument?.extent_filter_names,
+            mapDocument?.extent_filter?.layer
+          ),
+          matchedChambers
+        )
       : null;
 
   const {assigned_units, unassigned_population, population_deviation, contiguous} = evaluation;

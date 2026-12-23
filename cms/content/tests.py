@@ -823,6 +823,17 @@ class ContentApiTests(TestCase):
             payload["content"]["districtr_map_slugs"], ["chi_wards", "chi_blocks"]
         )
 
+    def test_detail_places_county_plans_default_off(self):
+        payload = self.client.get("/api/content/places/slug/chicago").json()
+        self.assertIs(payload["content"]["show_county_plans"], False)
+
+    def test_detail_places_county_plans_on_when_set(self):
+        place = PlacePage.objects.get(slug="chicago", locale=self.en)
+        place.show_county_plans = True
+        place.save_revision(clean=False).publish()
+        payload = self.client.get("/api/content/places/slug/chicago").json()
+        self.assertIs(payload["content"]["show_county_plans"], True)
+
     def test_detail_unknown_slug_404(self):
         response = self.client.get("/api/content/portals/slug/missing")
         self.assertEqual(response.status_code, 404)

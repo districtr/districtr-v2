@@ -143,6 +143,7 @@ def get_document_public(
         ).label("comment_count_limit"),
         # get metadata as a json object
         col(Document.map_metadata).label("map_metadata"),
+        col(Document.extent_filter).label("extent_filter"),
         coalesce(
             access_type,
         ).label("access"),
@@ -217,6 +218,26 @@ def get_document_public(
                     )
                 )
 
+    # County-filtered plans zoom to the filtered area, not the whole state.
+    extent = result.extent
+    if result.extent_filter and result.parent_layer:
+        # Function-level: app.utils imports this module (via thumbnails).
+        from app.utils import extent_filter_bbox
+
+        extent = (
+            extent_filter_bbox(
+                session, result.parent_layer, result.extent_filter["ids"]
+            )
+            or extent
+        )
+
+    extent_filter_names = None
+    if result.extent_filter:
+        # Function-level: app.utils imports this module (via thumbnails).
+        from app.utils import extent_filter_names as names_of
+
+        extent_filter_names = names_of(result.extent_filter)
+
     # Convert result to DocumentPublic with overlays and document comments
     return DocumentPublic(
         document_id=result.document_id,
@@ -232,8 +253,10 @@ def get_document_public(
         num_districts_modifiable=getattr(result, "num_districts_modifiable", True),
         created_at=result.created_at,
         updated_at=result.updated_at,
-        extent=result.extent,
+        extent=extent,
         map_metadata=result.map_metadata,
+        extent_filter=result.extent_filter,
+        extent_filter_names=extent_filter_names,
         access=result.access,
         password_required=password_required,
         color_scheme=result.color_scheme,

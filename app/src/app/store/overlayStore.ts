@@ -6,9 +6,22 @@ import {useMapStore} from './mapStore';
 import {dissolve} from '@turf/turf';
 import {Feature, GeoJSONSource, MapGeoJSONFeature, Map as MaplibreMap} from 'maplibre-gl';
 import {COUNTY_SOURCE_ID} from '@constants/map/layerIds';
+import {CONNECTICUT_STATE_FIPS} from '@constants/meta/usStates';
 import GeometryWorker from '@utils/GeometryWorker';
 
 const COUNTY_SOURCE_LAYER = 'tl_2023_us_county';
+
+/**
+ * True when the document is a county plan (it has an extent filter) whose
+ * counties leave out `fips`. Connecticut's county layer holds planning
+ * regions, whose codes never match a plan's county codes (see PaintByCounty),
+ * so a Connecticut pick always passes.
+ */
+const isCountyOutsidePlan = (fips: string): boolean => {
+  const ids = useMapStore.getState().mapDocument?.extent_filter?.ids;
+  if (!ids?.length || fips.startsWith(CONNECTICUT_STATE_FIPS)) return false;
+  return !ids.includes(fips);
+};
 
 export interface OverlayPaintConstraint {
   overlayId: string;
@@ -93,6 +106,9 @@ export const useOverlayStore = create(
         clearPaintConstraint();
         return;
       }
+      // A county mask replaces the plan's own dimming, so a county outside the
+      // plan would dim the plan itself: the pick is ignored and selection stays open.
+      if (overlayId === COUNTY_SOURCE_ID && isCountyOutsidePlan(featureId)) return;
       const mapRef = useMapStore.getState().getMapRef();
       if (!mapRef) {
         clearPaintConstraint();

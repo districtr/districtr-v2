@@ -16,6 +16,7 @@ from app.models import (
 )
 from app.core.config import settings
 from app.evaluation.graph_loader import get_graph
+from app.utils import extent_county_of_path
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -263,6 +264,7 @@ def batch_insert_assignments(
     assignments: list[list[str]],
     districtr_map_slug: str,
     session: Session = Depends(get_session),
+    extent_ids: list[str] | None = None,
 ) -> BatchInsertResult:
     """
     Insert assignments into the document, `document_id`, healing assignments into
@@ -277,6 +279,12 @@ def batch_insert_assignments(
         districtr_map_slug: Districtr map slug that the document belongs to.
         session (Session): Optional database session. This function is to be used typically
             by a higher level interface and executed within its session.
+        extent_ids: The document's extent_filter ids, if it has one. Rows whose
+            unit lies outside these counties go to `skipped_geo_ids` and count
+            toward neither the zones nor the district count. They are dropped
+            before heal-or-fill, which keeps the shattered-parent contract: a
+            precinct's blocks all lie in the precinct's county, so the drop
+            takes a parent's children all together or leaves them all.
     """
     districtr_map = session.exec(
         select(DistrictrMap).where(
@@ -301,6 +309,17 @@ def batch_insert_assignments(
     else:
         zone_cap = districtr_map.num_districts
 
+    skipped_geo_ids: list[str] = []
+    if extent_ids is not None:
+        plan_counties = set(extent_ids)
+        in_extent: list[list[str]] = []
+        for record in assignments:
+            if record[0] and extent_county_of_path(record[0]) not in plan_counties:
+                skipped_geo_ids.append(record[0])
+            else:
+                in_extent.append(record)
+        assignments = in_extent
+
     raw_zones: set[str] = set()
     for record in assignments:
         raw_zones.add(record[1])
@@ -317,7 +336,6 @@ def batch_insert_assignments(
         ),
     )
 
-    skipped_geo_ids: list[str] = []
     seen_geo_ids: set[str] = set()
     zone_by_geo_int: dict[str, int] = {}
     for record in assignments:
@@ -333,7 +351,8 @@ def batch_insert_assignments(
 
     if skipped_geo_ids:
         logger.info(
-            "%d geo_ids not found in map graph and skipped", len(skipped_geo_ids)
+            "%d geo_ids outside the plan or not found in map graph and skipped",
+            len(skipped_geo_ids),
         )
 
     # Remapped labels that had at least one valid geo_id: sub-dict of zone_mapping

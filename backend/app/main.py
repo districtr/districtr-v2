@@ -78,6 +78,7 @@ from app.district_notes.services import (
 )
 import app.contiguity.main as contiguity
 import app.evaluation.main as evaluation
+from app.evaluation.context import COUNTY_CONTEXT
 from app.evaluation.types import MetricsEnvelope
 import app.save_share.main as save_share
 import app.submissions.main as submissions
@@ -119,6 +120,11 @@ from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.sql.functions import coalesce
 from app.utils import (
+    EXTENT_FILTER_CONDITION_SQL,
+    extent_county_of_path,
+    extent_filter_bbox,
+    extent_filter_names,
+    extent_ids_without_units,
     get_gerrydb_numeric_cols,
     update_or_select_district_stats,
     district_stats_to_feature_collection,
@@ -382,6 +388,13 @@ def get_document_evaluation(
     )
 
 
+@app.get("/api/counties")
+def get_counties(statefps: Annotated[list[str], Query(min_length=1)]):
+    """List counties ({geoid, name}) for the given 2-digit state FIPS codes."""
+    names = COUNTY_CONTEXT.county_names_for_states(statefps)
+    return [{"geoid": g, "name": n} for g, n in sorted(names.items())]
+
+
 # matches createMapObject in apiHandlers.ts
 @app.post(
     "/api/create_document",
@@ -422,6 +435,43 @@ def create_document(
         if copied_document.map_type == "community":
             num_communities = copied_document.num_communities
             community_metadata_list = copied_document.community_metadata_list
+
+    # A copy keeps its source's extent_filter: the copied assignments belong to
+    # it. A new plan's ids must each name an area with units in the module.
+    extent_filter: dict | None = None
+    if copied_document is not None:
+        if (
+            data.extent_filter is not None
+            and data.extent_filter.model_dump() != copied_document.extent_filter
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A copy keeps the source plan's extent_filter",
+            )
+        extent_filter = copied_document.extent_filter
+    elif data.extent_filter is not None:
+        states = districtr_map.statefps or []
+        if states and any(fips[:2] not in states for fips in data.extent_filter.ids):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="extent_filter may only list counties in this map's state(s)",
+            )
+        empty_ids = extent_ids_without_units(
+            session, districtr_map.parent_layer, data.extent_filter.ids
+        )
+        if empty_ids:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "extent_filter lists counties with no units in this map: "
+                    + ", ".join(empty_ids)
+                ),
+            )
+        extent_filter = data.extent_filter.model_dump()
+        # County-scoped plans start at 2 districts regardless of the map's
+        # default; the count is editable in the editor on modifiable maps.
+        if districtr_map.num_districts_modifiable:
+            num_districts = 2
 
     # "Make a copy" sends the source's labels and order; check them like
     # PUT /api/assignments does, since DocumentMetadata reads them leniently.
@@ -467,6 +517,14 @@ def create_document(
     if document_map_type != "community":
         num_communities = None
         community_metadata_list = None
+    elif extent_filter is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "A community map covers its whole module; "
+                "extent_filter is for district plans"
+            ),
+        )
 
     # Reject copying across map_type boundaries: source and target must match, otherwise
     # assignments can't be carried over (community_assignments and assignments have
@@ -510,6 +568,7 @@ def create_document(
         num_districts=num_districts,
         num_communities=num_communities,
         community_metadata_list=community_metadata_list,
+        extent_filter=extent_filter,
     )
     session.add(new_document)
     session.flush()  # Flush to get the public_id assigned
@@ -603,6 +662,7 @@ def create_document(
                 assignments=data.assignments,
                 districtr_map_slug=data.districtr_map_slug,
                 session=session,
+                extent_ids=extent_filter["ids"] if extent_filter else None,
             )
             total_assignments = insert_result.inserted
             skipped_geo_ids = insert_result.skipped_geo_ids
@@ -698,6 +758,7 @@ def create_document(
             col(DistrictrMap.extent).label("extent"),
             col(Document.map_type).label("map_type"),
             col(Document.document_type).label("document_type"),
+            col(Document.extent_filter),
             col(DistrictrMap.statefps).label("statefps"),
             literal(MAX_COMMUNITY_NAME_LENGTH).label("community_name_length_limit"),
             coalesce(
@@ -744,10 +805,22 @@ def create_document(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Document creation failed - no parent layer",
         )
+    # Same county zoom as GET /api/document (forks use this response directly).
+    # Read-only, so it runs before the commit: a failure here creates nothing.
+    extent = doc.extent
+    if doc.extent_filter:
+        extent = (
+            extent_filter_bbox(session, doc.parent_layer, doc.extent_filter["ids"])
+            or extent
+        )
 
     session.commit()
 
     doc_dict = dict(doc._mapping)
+    doc_dict["extent"] = extent
+    doc_dict["extent_filter_names"] = (
+        extent_filter_names(doc.extent_filter) if doc.extent_filter else None
+    )
     doc_dict["skipped_geo_ids"] = skipped_geo_ids
     doc_dict["zone_label_remapping"] = zone_label_remapping
     doc_dict["submission_id"] = draft_submission_id
@@ -799,6 +872,37 @@ def _reject_shatter_problems(
         )
 
 
+def _reject_units_outside_extent(
+    extent_filter: dict,
+    changed: list[str],
+    plan: dict[str, int | None],
+) -> None:
+    """422 if the save adds or changes a unit outside the plan's extent_filter.
+    Runs before anything is written. The editor selects only units inside the
+    extent, so a save from it passes."""
+    # Membership is read from the unit ID, which only the county layer allows.
+    # A layer whose areas are not encoded in unit IDs (a city) has to look
+    # membership up in extent data stored in the backend.
+    plan_counties = set(extent_filter["ids"])
+    outside = [
+        geo_id
+        for geo_id in changed
+        if geo_id in plan and extent_county_of_path(geo_id) not in plan_counties
+    ]
+    if outside:
+        shown = outside[:MAX_REPORTED_PROBLEMS]
+        more = len(outside) - len(shown)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Not saved: these units are outside this plan's counties ("
+                + "; ".join(shown)
+                + (f"; and {more} more" if more else "")
+                + "). Reload the map."
+            ),
+        )
+
+
 def _sync_update_assignments(
     data: AssignmentsCreate,
     session: Session,
@@ -807,14 +911,17 @@ def _sync_update_assignments(
     document_id = data.document_id
     assignments = data.assignments
     last_updated_at = data.last_updated_at
-    actual_map_type = session.exec(
-        select(Document.map_type).where(Document.document_id == document_id)
+    document_row = session.exec(
+        select(Document.map_type, Document.extent_filter).where(
+            Document.document_id == document_id
+        )
     ).one_or_none()
-    if actual_map_type is None:
+    if document_row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Document not found: {document_id}",
         )
+    actual_map_type, extent_filter = document_row
     requested_map_type = data.map_type or actual_map_type
     requested_is_community = requested_map_type == "community"
     actual_is_community = actual_map_type == "community"
@@ -954,6 +1061,8 @@ def _sync_update_assignments(
         changed, dirty_zones = diff_district_assignments(session, document_id, plan)
         mutated = bool(changed)
         if changed:
+            if extent_filter:
+                _reject_units_outside_extent(extent_filter, changed, plan)
             if shatter_graph is not None:
                 _reject_shatter_problems(shatter_graph, changed, plan)
             write_district_assignments(session, document_id, plan)
@@ -1315,7 +1424,8 @@ async def update_assignments(
         HTTPException: 409 if document was updated by another client and overwrite=False
         HTTPException: 422 if the decoded body fails AssignmentsCreate validation, or
             (district maps) the save breaks the shattered-parent contract in the
-            parents it touches or names a geo_id the map doesn't have
+            parents it touches, names a geo_id the map doesn't have, or adds or
+            changes a unit outside the plan's extent_filter
     """
     body_bytes = await request.body()
     try:
@@ -1791,12 +1901,17 @@ def get_unassigned_geoids(
     # to know which parent units are shattered without joining on the parent/child edges.
     # When we shatter a unit, we populate all blocks in the document, so we always have those
     # fully listed.
+    # A county-filtered plan only owes completeness for its selected counties.
+    county_where = (
+        f"WHERE {EXTENT_FILTER_CONDITION_SQL}" if document.extent_filter else ""
+    )
     stmt = text(
         f"""
         WITH possible_ids AS (
             SELECT DISTINCT geo_id FROM document.assignments WHERE document_id = :doc_uuid
             UNION
             SELECT path AS geo_id FROM gerrydb.{parent_layer}
+            {county_where}
         )
         SELECT possible_ids.geo_id
         FROM possible_ids
@@ -1810,10 +1925,11 @@ def get_unassigned_geoids(
         bindparam(key="doc_uuid", type_=UUIDType),
         bindparam(key="exclude_ids", type_=ARRAY(String)),
     )
+    params: dict = {"doc_uuid": document.document_id, "exclude_ids": exclude_ids}
+    if document.extent_filter:
+        params["extent_ids"] = document.extent_filter["ids"]
     try:
-        result = session.execute(
-            stmt, {"doc_uuid": document.document_id, "exclude_ids": exclude_ids}
-        )
+        result = session.execute(stmt, params)
         unassigned_ids = [row[0] for row in result.fetchall()]
     except DataError:
         logger.warning("No results found for unassigned geoids")

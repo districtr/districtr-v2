@@ -104,6 +104,8 @@ export interface PortalCMSContent extends CMSContent {
 }
 export interface PlacesCMSContent extends CMSContent {
   districtr_map_slugs: string[] | null;
+  /** Whether the place page offers the "Draw a single county" menu. */
+  show_county_plans: boolean;
 }
 /** Static site pages (about, rules, ...) carry no map association. */
 export type StaticCMSContent = CMSContent;

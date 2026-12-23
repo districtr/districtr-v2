@@ -147,13 +147,13 @@ def _generate_thumbnail(
         Path to thumbnail file.
     """
     stmt = text("""
-        SELECT color_scheme, public_id, parent_layer, child_layer
+        SELECT color_scheme, public_id, parent_layer, child_layer, extent_filter
         FROM document.document doc
         JOIN districtrmap ON districtrmap.districtr_map_slug = doc.districtr_map_slug
         WHERE document_id = :document_id
     """)
     results = session.execute(stmt, {"document_id": document_id})
-    color_scheme, public_id, parent_layer, child_layer = results.one()
+    color_scheme, public_id, parent_layer, child_layer, extent_filter = results.one()
     if color_scheme is None or len(color_scheme) == 0:
         color_scheme = DISTRICT_COLORS
 
@@ -170,12 +170,22 @@ def _generate_thumbnail(
     results = session.execute(stmt, {"document_id": document_id})
     [count] = results.one()
 
+    params: dict = {}
     if count == 0:
         validated_id = str(UUID(str(document_id)))
+        # A county plan draws only its own counties.
+        extent_where = ""
+        if extent_filter:
+            # Function-level: app.utils imports this module.
+            from app.utils import EXTENT_FILTER_CONDITION_SQL
+
+            extent_where = f"WHERE {EXTENT_FILTER_CONDITION_SQL}"
+            params["extent_ids"] = extent_filter["ids"]
         sql = f"""
             SELECT ST_Collect(geometry) AS geom, zone
             FROM gerrydb.{parent_layer} geos
             LEFT JOIN document.assignments assigned ON geos.path = assigned.geo_id AND assigned.document_id = '{validated_id}'
+            {extent_where}
             GROUP BY zone
         """
         if child_layer is not None:
@@ -195,8 +205,10 @@ def _generate_thumbnail(
             ORDER BY zone
         """
 
-    conn = session.connection().connection
-    gdf = geopandas.read_postgis(sql=sql, con=conn).to_crs(epsg=3857)  # pyright: ignore
+    # A SQLAlchemy connection, so the query binds its parameters like text().
+    gdf = geopandas.read_postgis(
+        sql=text(sql), con=session.connection(), params=params
+    ).to_crs(epsg=3857)  # pyright: ignore
     if gdf.empty:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

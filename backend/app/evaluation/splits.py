@@ -30,10 +30,15 @@ def county_pieces(
 
     The number of counties split into two or more pieces can be easily derived from this
     mapping by counting the number of counties where `actual_split_pieces` is 2 or more.
+
+    A plan with an extent_filter covers only the counties in its `ids`.
     """
     county_pops: dict[CountyGeoid, int] = COUNTY_CONTEXT.county_populations(
         context.parent_layer, context.session
     )
+    if context.extent_filter:
+        plan_counties = set(context.extent_filter["ids"])
+        county_pops = {g: p for g, p in county_pops.items() if g in plan_counties}
 
     county_zones: dict[CountyGeoid, set[int]] = {}
     for geo_id, zone in context.zone_assignments:

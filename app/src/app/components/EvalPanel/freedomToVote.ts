@@ -2,7 +2,7 @@
  * The partisan fairness test of the Freedom to Vote Act (first introduced as S.2747,
  * 117th Congress; S.2344 and H.R.11, 118th Congress, §5003(c)(3)): in each test
  * election, a party's seat share is compared with a target seat share computed from
- * its statewide vote share.
+ * its plan-wide vote share.
  */
 
 /**

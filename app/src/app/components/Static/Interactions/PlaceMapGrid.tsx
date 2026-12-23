@@ -4,6 +4,7 @@ import {ArrowRightIcon, Component1Icon, LayersIcon, PersonIcon} from '@radix-ui/
 import {DistrictrMap} from '@/app/utils/api/apiHandlers/types';
 import {sanitizeCommunityMaps} from '@/app/utils/communities';
 import {useCreateMapDocument} from './CreateButton';
+import {CountyPlanMenu} from './CountyPlanMenu';
 
 export const MapStartCard: React.FC<{
   view: Partial<DistrictrMap>;
@@ -15,12 +16,7 @@ export const MapStartCard: React.FC<{
   portalId?: string | null;
   collectionMode?: string | null;
 }> = ({view, isCommunity, showOutcome = true, portalId, collectionMode}) => {
-  const {createPlan, isCreating} = useCreateMapDocument(
-    view,
-    isCommunity,
-    portalId,
-    collectionMode
-  );
+  const {createPlan, isCreating} = useCreateMapDocument(isCommunity, portalId, collectionMode);
   const outcome = isCommunity
     ? 'Draw and describe your communities'
     : view.num_districts
@@ -38,7 +34,7 @@ export const MapStartCard: React.FC<{
   return (
     <Card asChild>
       <button
-        onClick={createPlan}
+        onClick={() => createPlan(view)}
         disabled={isCreating}
         aria-label={`Start a new ${isCommunity ? 'community map' : 'district plan'}: ${view.name}`}
         className={`cursor-pointer text-left transition-shadow hover:shadow-md disabled:cursor-wait ${surfaceClasses}`}
@@ -86,19 +82,26 @@ export const CardGrid: React.FC<{children: React.ReactNode}> = ({children}) => (
   </Grid>
 );
 
-export const PlaceMapGrid: React.FC<{maps: Partial<DistrictrMap>[]}> = ({maps}) => {
+export const PlaceMapGrid: React.FC<{
+  maps: Partial<DistrictrMap>[];
+  /** The state's custom map, for the "Draw a single county" menu. */
+  countyPlan?: {map: Partial<DistrictrMap>; statefp: string} | null;
+}> = ({maps, countyPlan}) => {
   const communityMaps = sanitizeCommunityMaps(maps);
 
   return (
     <Flex direction="column" gap="5">
       <section>
-        <Flex direction="column" mb="2">
-          <Heading as="h3" size="3" mb="1">
-            District plans
-          </Heading>
-          <Text as="p" size="2" color="gray">
-            Start from a blank map and divide it into districts.
-          </Text>
+        <Flex justify="between" align="start" gap="3" wrap="wrap" mb="2">
+          <Flex direction="column">
+            <Heading as="h3" size="3" mb="1">
+              District plans
+            </Heading>
+            <Text as="p" size="2" color="gray">
+              Start from a blank map and divide it into districts.
+            </Text>
+          </Flex>
+          {countyPlan && <CountyPlanMenu customMap={countyPlan.map} statefp={countyPlan.statefp} />}
         </Flex>
         <CardGrid>
           {maps.map((view, i) => (

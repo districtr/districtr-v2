@@ -127,6 +127,109 @@ def assert_safe_ident(name: str) -> str:
     return name
 
 
+# A document's extent_filter scopes its universe (stats totals, unassigned,
+# evaluation unit counts, zoom) to the units whose county FIPS — the first 5
+# chars of the bare path, after any "vtd:"-style prefix — is in the filter's
+# ids. Same rule as extent_county_of_path below and countyFipsOfPath on the
+# frontend. EXTENT_COUNTY_OF_PATH_SQL is a unit's county FIPS as an expression
+# over `path`; EXTENT_FILTER_CONDITION_SQL is a bare condition: the caller
+# supplies its own WHERE and binds :extent_ids.
+EXTENT_COUNTY_OF_PATH_SQL = (
+    "LEFT(CASE WHEN path LIKE '%:%' THEN SPLIT_PART(path, ':', 2) ELSE path END, 5)"
+)
+EXTENT_FILTER_CONDITION_SQL = f"{EXTENT_COUNTY_OF_PATH_SQL} = ANY(:extent_ids)"
+
+
+def extent_county_of_path(path: str) -> str:
+    """A unit's county FIPS, by the rule of EXTENT_COUNTY_OF_PATH_SQL."""
+    return (path.split(":")[1] if ":" in path else path)[:5]
+
+
+def extent_ids_without_units(
+    session: Session, parent_layer: str, extent_ids: list[str]
+) -> list[str]:
+    """The ids in `extent_ids` that no unit of `parent_layer` belongs to, sorted."""
+    layer = assert_safe_ident(parent_layer)
+    found = set(
+        session.execute(
+            text(
+                f"SELECT {EXTENT_COUNTY_OF_PATH_SQL} FROM gerrydb.{layer} "
+                f"WHERE {EXTENT_FILTER_CONDITION_SQL} GROUP BY 1"
+            ),
+            {"extent_ids": list(extent_ids)},
+        ).scalars()
+    )
+    return sorted(set(extent_ids) - found)
+
+
+def extent_filter_names(extent_filter: dict) -> list[str]:
+    """Display names of the areas in `extent_filter["ids"]`, in the same order.
+
+    Names come from the layer's own data, so a plan stores ids only: the
+    county names file for the county layer. An id whose name can't be read is
+    returned as is; opening a plan must not depend on the names file.
+    """
+    # Function-level: app.evaluation.context imports this module.
+    from app.evaluation.context import COUNTY_CONTEXT
+
+    names: list[str] = []
+    for area_id in extent_filter["ids"]:
+        try:
+            names.append(COUNTY_CONTEXT.county_name(area_id))
+        except Exception:
+            logger.warning("No name for extent_filter id %s", area_id)
+            names.append(area_id)
+    return names
+
+
+_county_extent_cache: dict[tuple[str, tuple[str, ...]], list[float] | None] = {}
+
+
+def extent_filter_bbox(
+    session: Session, parent_layer: str, extent_ids: list[str]
+) -> list[float] | None:
+    """Lon/lat bbox of a county plan's counties, so it opens zoomed to them.
+
+    Cached per process: gerrydb geometry is static and a document's filter is
+    set once at creation, while this is read on every document GET (each save).
+    """
+    key = (parent_layer, tuple(sorted(extent_ids)))
+    if key in _county_extent_cache:
+        return _county_extent_cache[key]
+    # ponytail: crude bound, one entry per distinct (layer, counties) pair
+    if len(_county_extent_cache) >= 1024:
+        _county_extent_cache.clear()
+    layer = assert_safe_ident(parent_layer)
+    params = {"extent_ids": list(extent_ids)}
+    row = session.execute(
+        text(f"""
+            SELECT ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g) FROM (
+                SELECT ST_Transform(
+                    ST_SetSRID(ST_Extent(geometry)::geometry, MIN(ST_SRID(geometry))),
+                    4326
+                ) AS g
+                FROM gerrydb.{layer} WHERE {EXTENT_FILTER_CONDITION_SQL}
+            ) t WHERE g IS NOT NULL
+        """),
+        params,
+    ).first()
+    if row and row[2] - row[0] > 180:
+        # Straddles the antimeridian (the Aleutians): recompute in 0..360
+        # longitudes, as add_extent_to_districtrmap does for whole layers.
+        row = session.execute(
+            text(f"""
+                SELECT ST_XMin(b), ST_YMin(b), ST_XMax(b), ST_YMax(b) FROM (
+                    SELECT ST_Extent(ST_ShiftLongitude(ST_Transform(geometry, 4326))) AS b
+                    FROM gerrydb.{layer} WHERE {EXTENT_FILTER_CONDITION_SQL}
+                ) t
+            """),
+            params,
+        ).first()
+    extent = [float(v) for v in row] if row and row[0] is not None else None
+    _county_extent_cache[key] = extent
+    return extent
+
+
 def infer_geo_unit_type(session: Session, layer_name: str) -> GeoUnitType:
     """Infer the geo unit type of a GerryDB layer by sampling one path value.
 
@@ -695,6 +798,7 @@ def update_or_select_district_stats(
                 DistrictrMap.gerrydb_table_name.label("gerrydb_table_name"),
                 DistrictrMap.parent_layer.label("parent_layer"),
                 Document.public_id.label("public_id"),
+                Document.extent_filter.label("extent_filter"),
             )
             .join(
                 DistrictrMap,
@@ -880,7 +984,14 @@ def update_or_select_district_stats(
                 f"SELECT {total_json} AS demographic_data "
                 f"FROM gerrydb.{safe_parent_layer}"
             )
-            total_result = session.execute(text(total_sql)).mappings().first()
+            total_params: dict = {}
+            if doc_row.extent_filter:
+                # The "total universe" is only the plan's counties.
+                total_sql += f" WHERE {EXTENT_FILTER_CONDITION_SQL}"
+                total_params["extent_ids"] = doc_row.extent_filter["ids"]
+            total_result = (
+                session.execute(text(total_sql), total_params).mappings().first()
+            )
 
             if total_result and total_result["demographic_data"]:
                 total_demo = total_result["demographic_data"]
@@ -894,8 +1005,9 @@ def update_or_select_district_stats(
                 # Clamp at 0: for shatterable maps the parent-layer SUM can
                 # double-count vs. child-level assignments, otherwise we'd
                 # surface a negative "unassigned" bucket.
+                # SUM over zero rows is NULL (e.g. an extent_filter id with no units).
                 unassigned_demo: dict = {
-                    col: max(0, val - assigned_sum.get(col, 0))
+                    col: max(0, (val or 0) - assigned_sum.get(col, 0))
                     for col, val in total_demo.items()
                 }
 

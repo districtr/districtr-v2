@@ -170,6 +170,9 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
   );
   const planDistricts = useMapStore(state => state.mapDocument?.num_districts);
   const publicId = useMapStore(state => state.mapDocument?.public_id ?? null);
+  // Eguia's benchmark is built from the whole state's counties, so a plan
+  // limited by an extent filter has no value for it and the column is left out.
+  const showEguia = useMapStore(state => !state.mapDocument?.extent_filter);
   const editDocId = useEditableDocId();
   const setSuperDraw = useToolbarStore(state => state.setSuperDraw);
   const {onDistrictEnter, onDistrictLeave} = useDistrictHover();
@@ -770,7 +773,7 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                             <Text size="2" as="p">
                               The Freedom-To-Vote Test above uses the simplified efficiency gap:
                               seat share minus a target of 50% + 2 × (vote share − 50%), which needs
-                              only statewide totals. The two agree when every district casts the
+                              only plan-wide totals. The two agree when every district casts the
                               same number of votes, and differ as turnout varies between districts.
                             </Text>
                           </HoverCard.Content>
@@ -786,11 +789,13 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                         <br />
                         Bias
                       </Table.ColumnHeaderCell>
-                      <Table.ColumnHeaderCell justify="center" style={{width: '9ch'}}>
-                        Eguia&apos;s
-                        <br />
-                        Metric
-                      </Table.ColumnHeaderCell>
+                      {showEguia && (
+                        <Table.ColumnHeaderCell justify="center" style={{width: '9ch'}}>
+                          Eguia&apos;s
+                          <br />
+                          Metric
+                        </Table.ColumnHeaderCell>
+                      )}
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
@@ -881,20 +886,25 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                             )}
                           </Text>
                         </Table.Cell>
-                        <Table.Cell
-                          justify="center"
-                          style={{
-                            backgroundColor: scaledBg(evaluation.eguia?.[key], METRIC_CUTOFF.eguia),
-                            color: scaledTextColor(evaluation.eguia?.[key], METRIC_CUTOFF.eguia),
-                          }}
-                        >
-                          <Text size="2">
-                            {formatNumber(
-                              povSign(evaluation.eguia?.[key]),
-                              NUMBER_FORMATS.SIGNED_PCT
-                            )}
-                          </Text>
-                        </Table.Cell>
+                        {showEguia && (
+                          <Table.Cell
+                            justify="center"
+                            style={{
+                              backgroundColor: scaledBg(
+                                evaluation.eguia?.[key],
+                                METRIC_CUTOFF.eguia
+                              ),
+                              color: scaledTextColor(evaluation.eguia?.[key], METRIC_CUTOFF.eguia),
+                            }}
+                          >
+                            <Text size="2">
+                              {formatNumber(
+                                povSign(evaluation.eguia?.[key]),
+                                NUMBER_FORMATS.SIGNED_PCT
+                              )}
+                            </Text>
+                          </Table.Cell>
+                        )}
                       </Table.Row>
                     ))}
                   </Table.Body>

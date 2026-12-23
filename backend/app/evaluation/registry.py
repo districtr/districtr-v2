@@ -79,7 +79,7 @@ METRICS: tuple[Metric[Any], ...] = (
         key="partisan_bias", version=1, compute=partisans.partisan_bias
     ),
     Metric[dict[Election, float]](
-        key="eguia", version=1, compute=partisans.eguia_county
+        key="eguia", version=2, compute=partisans.eguia_county
     ),
     Metric[dict[Election, float]](
         key="disproportionality", version=1, compute=partisans.disproportionality
@@ -89,7 +89,7 @@ METRICS: tuple[Metric[Any], ...] = (
     ),
     Metric[int](key="ideal_population", version=2, compute=validity.ideal_population),
     Metric[dict[CountyGeoid, CountyPiecesInfo]](
-        key="county_pieces", version=1, compute=splits.county_pieces
+        key="county_pieces", version=2, compute=splits.county_pieces
     ),
     Metric[dict[DistrictId, list[CountyGeoid]]](
         key="district_county_membership",
@@ -107,7 +107,7 @@ METRICS: tuple[Metric[Any], ...] = (
         key="population_deviation", version=4, compute=validity.population_deviation
     ),
     Metric[AssignedUnitsResult](
-        key="assigned_units", version=4, compute=validity.assigned_units
+        key="assigned_units", version=5, compute=validity.assigned_units
     ),
     Metric[UnassignedPopulation](
         key="unassigned_population", version=1, compute=validity.unassigned_population

@@ -23,6 +23,7 @@ import {MAP_MODES} from '@constants/map/mode';
 import {ACCESS_STATES} from '@constants/document/state';
 import {MAP_TYPES} from '@constants/document/types';
 import {checkAssignments} from '@/app/utils/map/assignmentIntegrity';
+import {CONNECTICUT_STATE_FIPS} from '@constants/meta/usStates';
 
 // Connecticut's TIGER county layer (tl_2023_us_county) reflects its 2022
 // switch to planning regions as county-equivalents, but districtr's own block
@@ -30,7 +31,6 @@ import {checkAssignments} from '@/app/utils/map/assignmentIntegrity';
 // county brush can never find any blocks under a "county" queried from that
 // layer there. Excluded from the default-on check below rather than left to
 // spansMultipleCounties(), which has no way to see this mismatch.
-const CONNECTICUT_STATE_FIPS = '09';
 
 let coalitionHydrationRequestId = 0;
 let coalitionVersion = 0;

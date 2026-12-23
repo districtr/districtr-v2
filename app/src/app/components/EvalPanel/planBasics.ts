@@ -71,29 +71,75 @@ export const chambersWithSeatCount = (
   return (Object.keys(CHAMBER_SEATS) as Chamber[]).filter(chamber => matched.has(chamber));
 };
 
+/** A plan as the chamber match reads it. */
+export interface ChamberPlan {
+  districtr_map_slug?: string | null;
+  num_districts?: number | null;
+  statefps?: string[] | null;
+  extent_filter?: {ids: string[]} | null;
+}
+
+/**
+ * The chambers whose seat count the plan matches; without the state's map list, the
+ * chamber the plan's own map is drawn for. A county plan (one with an extent filter)
+ * covers part of its state, so it matches no chamber.
+ */
+export const planChambers = (plan: ChamberPlan, stateMaps: ChamberMap[] | undefined): Chamber[] => {
+  const numDistricts = plan.num_districts ?? null;
+  if (numDistricts === null || plan.extent_filter?.ids.length) return [];
+  if (stateMaps) return chambersWithSeatCount(numDistricts, plan.statefps, stateMaps);
+  const ownKind = planKindFromSlug(plan.districtr_map_slug);
+  return ownKind === 'other' ? [] : [ownKind];
+};
+
 /** The state's name when the plan lies in exactly one known state, else null. */
 export const planStateName = (statefps: string[] | null | undefined): string | null =>
   statefps?.length === 1 ? (FIPS_TO_NAME[statefps[0]] ?? null) : null;
 
+/** Up to this many areas of an extent filter are named one by one. */
+const MAX_NAMED_AREAS = 3;
+
+/** What several areas of an extent filter's layer are called. */
+const LAYER_AREAS: Record<string, string> = {county: 'counties'};
+
+/** "A", "A and B", "A, B and C". */
+const listInWords = (items: string[]): string =>
+  items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+/**
+ * Where the plan lies. A plan with an extent filter names its areas inside the state —
+ * "Denver County, Colorado", or "7 counties of Colorado" past three areas; any other plan
+ * names the state. Null when neither is known.
+ */
+export const planPlaceName = (
+  stateName: string | null,
+  areaNames?: string[] | null,
+  layer?: string | null
+): string | null => {
+  if (!areaNames?.length) return stateName;
+  if (areaNames.length <= MAX_NAMED_AREAS) {
+    const areas = listInWords(areaNames);
+    return stateName === null ? areas : `${areas}, ${stateName}`;
+  }
+  const areas = `${areaNames.length} ${LAYER_AREAS[layer ?? ''] ?? 'areas'}`;
+  return stateName === null ? areas : `${areas} of ${stateName}`;
+};
+
 /**
  * "This plan aims to draw 8 districts in Colorado, matching the current structure for U.S.
- * House (Congressional) seats." The state is named where known, and the seats for each
- * chamber whose seat count the plan matches.
+ * House (Congressional) seats." The place is named where known (see planPlaceName), and
+ * the seats for each chamber whose seat count the plan matches.
  */
 export const planStructureSentence = (
   numDistricts: number,
-  stateName: string | null,
+  placeName: string | null,
   chambers: Chamber[]
 ): string => {
   const districts = `${numDistricts.toLocaleString('en-US')} district${numDistricts === 1 ? '' : 's'}`;
-  if (stateName === null) return `This plan aims to draw ${districts}.`;
-  const located = `This plan aims to draw ${districts} in ${stateName}`;
+  if (placeName === null) return `This plan aims to draw ${districts}.`;
+  const located = `This plan aims to draw ${districts} in ${placeName}`;
   if (chambers.length === 0) return `${located}.`;
-  const names = chambers.map(chamber => CHAMBER_SEATS[chamber]);
-  const listed =
-    names.length === 1
-      ? names[0]
-      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const listed = listInWords(chambers.map(chamber => CHAMBER_SEATS[chamber]));
   return `${located}, matching the current structure for ${listed} seats.`;
 };
 

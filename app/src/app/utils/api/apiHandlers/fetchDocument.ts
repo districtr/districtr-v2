@@ -194,6 +194,8 @@ export const fetchDocument = async (
         // to the server even when local wins the merge.
         overlays: remoteMetadata.response.overlays,
         statefps: remoteMetadata.response.statefps,
+        extent_filter: remoteMetadata.response.extent_filter,
+        extent_filter_names: remoteMetadata.response.extent_filter_names,
       },
       assignments: idbDocument.assignments,
       hasLocalEdits: !clientHasNoEdits,

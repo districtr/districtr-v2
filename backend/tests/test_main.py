@@ -2818,3 +2818,394 @@ def test_put_empty_assignments_deletes_existing(client, document_id: str):
     assert (
         len(assignments) == 0
     ), f"Expected 0 assignments after empty save, got {len(assignments)}"
+
+
+def test_extent_filter_scopes_stats_unassigned_and_extent(
+    client, session, ks_demo_view_census_total_vap_blocks_districtrmap, monkeypatch
+):
+    """extent_filter is set at creation, stored on document.document, and scopes
+    /stats totals, /unassigned and the extent. Fixture total_vap_20 by county:
+    20209=29, 20169=18, 20097=9, four others 0 (56 total)."""
+    filtered = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": {"layer": "county", "ids": ["20209"]},
+        },
+    )
+    assert filtered.status_code == 201
+    assert filtered.json()["extent_filter"] == {"layer": "county", "ids": ["20209"]}
+    filtered_id = filtered.json()["document_id"]
+    county_extent = filtered.json()["extent"]
+
+    unfiltered = client.post(
+        "/api/create_document",
+        json={"districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    unfiltered_id = unfiltered.json()["document_id"]
+    assert unfiltered.json()["extent_filter"] is None
+
+    # Round-trips on GET; county plans default to 2 districts and zoom to
+    # the filtered county, which spans ~0.1 degrees vs ~6 for the fixture.
+    doc = client.get(f"/api/document/{filtered_id}").json()
+    assert doc["extent_filter"] == {"layer": "county", "ids": ["20209"]}
+    assert doc["num_districts"] == 2
+    x_min, y_min, x_max, y_max = doc["extent"]
+    assert 0 < x_max - x_min < 0.5 and 0 < y_max - y_min < 0.5
+    assert county_extent == doc["extent"]  # create response zooms the same way
+
+    def unassigned_vap(document_id):
+        response = client.put(
+            "/api/assignments",
+            json={
+                "document_id": document_id,
+                "assignments": [["202090441022004", 1]],  # 22 VAP, in 20209
+                "last_updated_at": datetime.now().astimezone().isoformat(),
+            },
+        )
+        assert response.status_code == 200
+        response = client.get(f"/api/document/{document_id}/stats")
+        assert response.status_code == 200
+        unassigned = next(
+            f for f in response.json()["features"] if f["properties"]["zone"] is None
+        )
+        return unassigned["properties"]["demographic_data"]["total_vap_20"]
+
+    assert unassigned_vap(filtered_id) == 29 - 22
+    assert unassigned_vap(unfiltered_id) == 56 - 22
+
+    # Evaluation completeness counts only the plan's units (2 of the 10 blocks),
+    # or a fully drawn county plan would read "incomplete".
+    from app.evaluation.context import DocumentEvaluationContext
+
+    def num_parent_units(document_id):
+        return DocumentEvaluationContext(
+            background_tasks=BackgroundTasks(), session=session, document_id=document_id
+        ).num_parent_units
+
+    assert num_parent_units(filtered_id) == 2
+    assert num_parent_units(unfiltered_id) == 10
+
+    # Completeness check: /unassigned only owes the filtered counties.
+    # Force the graph-less singleton fallback; grouping is tested elsewhere.
+    import fastapi
+    import app.main as main_module
+
+    def _raise(_name):
+        raise fastapi.HTTPException(status_code=404, detail="Graph unavailable")
+
+    monkeypatch.setattr(main_module, "get_graph", _raise)
+    for document_id, in_filter_only in ((filtered_id, True), (unfiltered_id, False)):
+        response = client.get(f"/api/document/{document_id}/unassigned")
+        assert response.status_code == 200
+        geo_ids = [g for component in response.json()["components"] for g in component]
+        assert geo_ids, "expected unassigned units"
+        outside = [g for g in geo_ids if not g.startswith("20209")]
+        assert (not outside) == in_filter_only
+
+    # "Make a copy" and sync-conflict forks send only copy_from_doc: the copy
+    # keeps the source's filter and its (edited) district count.
+    response = client.put(f"/api/document/{filtered_id}/num_districts?num_districts=4")
+    assert response.status_code == 200
+    copy = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "copy_from_doc": filtered_id,
+        },
+    )
+    assert copy.status_code == 201
+    assert copy.json()["extent_filter"] == {"layer": "county", "ids": ["20209"]}
+    assert copy.json()["num_districts"] == 4
+    assert copy.json()["extent"] == county_extent
+
+
+@pytest.mark.parametrize(
+    "extent_filter",
+    [
+        {"layer": "county", "ids": ["2020"]},
+        {"layer": "county", "ids": ["abcde"]},
+        {"layer": "county", "ids": ["40001"]},
+        {"layer": "county", "ids": ["20209"] * 301},
+        {"layer": "county", "ids": []},
+        {"layer": "county"},
+        {"layer": "city", "ids": ["20209"]},
+        {"ids": ["20209"]},
+    ],
+    ids=[
+        "short",
+        "non-numeric",
+        "other-state",
+        "too-many",
+        "empty-ids",
+        "missing-ids",
+        "unknown-layer",
+        "missing-layer",
+    ],
+)
+def test_extent_filter_rejects_bad_values(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, session, extent_filter
+):
+    """Malformed, oversized, or out-of-state filters are rejected at creation
+    (they'd otherwise 500 /stats or break the map's match filters)."""
+    session.execute(
+        text(
+            "UPDATE districtrmap SET statefps = ARRAY['20'] WHERE districtr_map_slug = :slug"
+        ),
+        {"slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    session.commit()
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": extent_filter,
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_extent_filter_dedupes(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap
+):
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": {"layer": "county", "ids": ["20209", "20097", "20209"]},
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["extent_filter"] == {
+        "layer": "county",
+        "ids": ["20097", "20209"],
+    }
+
+
+def test_extent_filter_names_come_with_the_plan(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, monkeypatch
+):
+    """The create and GET responses name the plan's areas in the order of its
+    ids; an id without a name stands in for itself."""
+    from app.evaluation.context import COUNTY_CONTEXT
+
+    monkeypatch.setattr(COUNTY_CONTEXT, "_name_cache", {"20209": "Wyandotte County"})
+    created = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": {"layer": "county", "ids": ["20209", "20097"]},
+        },
+    )
+    assert created.status_code == 201, created.json()
+    assert created.json()["extent_filter_names"] == ["20097", "Wyandotte County"]
+    doc = client.get(f"/api/document/{created.json()['document_id']}").json()
+    assert doc["extent_filter_names"] == ["20097", "Wyandotte County"]
+
+    whole = client.post(
+        "/api/create_document",
+        json={"districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    assert whole.json()["extent_filter_names"] is None
+
+
+def test_get_counties(client, monkeypatch):
+    from app.evaluation.context import COUNTY_CONTEXT
+
+    monkeypatch.setattr(
+        COUNTY_CONTEXT,
+        "_name_cache",
+        {
+            "20097": "Kingman County",
+            "20209": "Wyandotte County",
+            "40001": "Adair County",
+        },
+    )
+    response = client.get("/api/counties", params={"statefps": ["20"]})
+    assert response.status_code == 200
+    assert response.json() == [
+        {"geoid": "20097", "name": "Kingman County"},
+        {"geoid": "20209", "name": "Wyandotte County"},
+    ]
+
+    response = client.get("/api/counties", params={"statefps": ["20", "40"]})
+    assert [c["geoid"] for c in response.json()] == ["20097", "20209", "40001"]
+
+    response = client.get("/api/counties")
+    assert response.status_code == 422
+
+
+def test_extent_filter_copy_keeps_the_source_filter(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap
+):
+    """A copy carries every source assignment, so it keeps the source's filter:
+    a request naming another filter is refused, an equal one is accepted."""
+    county_filter = {"layer": "county", "ids": ["20209"]}
+    source = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": county_filter,
+        },
+    )
+    assert source.status_code == 201
+    source_id = source.json()["document_id"]
+    statewide = client.post(
+        "/api/create_document",
+        json={"districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    statewide_id = statewide.json()["document_id"]
+
+    def copy(copy_from_doc, extent_filter):
+        return client.post(
+            "/api/create_document",
+            json={
+                "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+                "copy_from_doc": copy_from_doc,
+                "extent_filter": extent_filter,
+            },
+        )
+
+    assert copy(source_id, {"layer": "county", "ids": ["20097"]}).status_code == 422
+    assert (
+        copy(source_id, {"layer": "county", "ids": ["20209", "20097"]}).status_code
+        == 422
+    )
+    assert copy(statewide_id, county_filter).status_code == 422
+
+    same = copy(source_id, county_filter)
+    assert same.status_code == 201
+    assert same.json()["extent_filter"] == county_filter
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"map_type": "community"}, {"document_type": "coi"}],
+    ids=["map-type", "document-type"],
+)
+def test_extent_filter_rejected_on_community_maps(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, payload
+):
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": {"layer": "county", "ids": ["20209"]},
+            **payload,
+        },
+    )
+    assert response.status_code == 422
+    assert "community map" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("statefps", [None, ["20"]], ids=["no-statefps", "statefps"])
+def test_extent_filter_rejects_counties_without_units(
+    client, session, ks_demo_view_census_total_vap_blocks_districtrmap, statefps
+):
+    """Every id must name a county with units in the module's parent layer,
+    whether or not the module lists its states."""
+    session.execute(
+        text(
+            "UPDATE districtrmap SET statefps = :statefps WHERE districtr_map_slug = :slug"
+        ),
+        {"statefps": statefps, "slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    session.commit()
+
+    def create(ids):
+        return client.post(
+            "/api/create_document",
+            json={
+                "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+                "extent_filter": {"layer": "county", "ids": ids},
+            },
+        )
+
+    response = create(["20209", "20999"])
+    assert response.status_code == 422
+    assert "20999" in response.json()["detail"]
+    assert "20209" not in response.json()["detail"]
+    if statefps is None:
+        # Without statefps, a county of another state fails the same check.
+        assert create(["40001"]).status_code == 422
+    assert create(["20209"]).status_code == 201
+
+
+def test_extent_filter_upload_skips_units_outside_the_counties(
+    client, grid_shatterable_districtr_map, mock_grid_graph_file, monkeypatch
+):
+    """An upload into a county plan stores only the plan's units and reports
+    the rest in skipped_geo_ids. A partial precinct inside the county still
+    gets its unlisted blocks filled with a NULL zone.
+
+    Grid counties: VTDs (0,0) and (0,1) lie in county 00000, VTD (0,2) and the
+    blocks in rows 0-1, cols 4-7 in county 00001."""
+    import app.main as main_module
+    import app.utils as utils_module
+    from tests.conftest import _block_geoid, _vtd_geoid
+
+    # The grid layers carry no geometry, so the plan's zoom box is stubbed.
+    monkeypatch.setattr(main_module, "extent_filter_bbox", lambda *_: None)
+    monkeypatch.setattr(utils_module, "extent_filter_bbox", lambda *_: None)
+
+    outside = [_vtd_geoid(0, 2), _block_geoid(0, 4)]
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": "grid_shatterable",
+            "extent_filter": {"layer": "county", "ids": ["00000"]},
+            "assignments": [
+                [_block_geoid(0, 0), "1"],
+                [_vtd_geoid(0, 1), "1"],
+                [outside[0], "2"],
+                [outside[1], "2"],
+            ],
+        },
+    )
+    data = response.json()
+    assert response.status_code == 201, data
+    assert data["skipped_geo_ids"] == outside
+
+    rows = client.get(f"/api/get_assignments/{data['document_id']}").json()
+    assert {r["geo_id"]: r["zone"] for r in rows} == {
+        _block_geoid(0, 0): 1,
+        _block_geoid(0, 1): None,
+        _block_geoid(1, 0): None,
+        _block_geoid(1, 1): None,
+        _vtd_geoid(0, 1): 1,
+    }
+
+
+def test_extent_filter_save_refuses_units_outside_the_counties(
+    client, grid_shatterable_districtr_map, mock_grid_graph_file, monkeypatch
+):
+    """A save into a county plan is refused when it adds a unit outside the
+    plan's counties, and nothing is written. Grid counties as in the upload
+    test above."""
+    import app.main as main_module
+    import app.utils as utils_module
+    from tests.conftest import _vtd_geoid
+
+    # The grid layers carry no geometry, so the plan's zoom box is stubbed.
+    monkeypatch.setattr(main_module, "extent_filter_bbox", lambda *_: None)
+    monkeypatch.setattr(utils_module, "extent_filter_bbox", lambda *_: None)
+
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": "grid_shatterable",
+            "extent_filter": {"layer": "county", "ids": ["00000"]},
+        },
+    )
+    assert response.status_code == 201, response.json()
+    document_id = response.json()["document_id"]
+    inside, outside = _vtd_geoid(0, 1), _vtd_geoid(0, 2)
+
+    response = _put(client, document_id, assignments=[[inside, 1], [outside, 2]])
+    assert response.status_code == 422
+    assert outside in response.json()["detail"]
+    assert inside not in response.json()["detail"]
+    assert client.get(f"/api/get_assignments/{document_id}").json() == []
+
+    response = _put(client, document_id, assignments=[[inside, 1]])
+    assert response.status_code == 200, response.json()

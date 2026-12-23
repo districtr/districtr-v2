@@ -236,6 +236,7 @@ def clone_document_for_submission(
         # UUID is unreachable, so a dropped color_scheme could never be
         # fixed after the fact.
         color_scheme=source.color_scheme,
+        extent_filter=source.extent_filter,
     )
     session.add(clone)
     session.flush()  # assigns public_id

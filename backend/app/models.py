@@ -2,7 +2,9 @@ from datetime import datetime
 from enum import Enum, StrEnum
 import re
 import unicodedata
-from pydantic import BaseModel, field_validator
+from typing import Annotated, Literal
+from pydantic import BaseModel, StringConstraints, field_validator
+from pydantic import Field as PydanticField
 from sqlmodel import (
     Field,
     ForeignKey,
@@ -364,6 +366,17 @@ class Document(TimeStampMixin, SQLModel, table=True):
     color_scheme: list[str] | None = Field(
         sa_column=Column(ARRAY(String), nullable=True)
     )
+    # The rule for which units belong to the plan (not `extent`, the module's
+    # bounding box used for the opening zoom). Shape:
+    # {"layer": "county", "ids": ["47037", ...]}; "county" is the only layer.
+    # A unit belongs when the first five characters of its ID, after any
+    # "vtd:" prefix, are in `ids` (see EXTENT_FILTER_CONDITION_SQL). None means
+    # the whole map. Set once at creation; a copy keeps its source's, and
+    # district plans alone carry one. Scopes the plan's universe: stats
+    # totals, /unassigned, evaluation unit counts and county splits, the zoom,
+    # the thumbnail, block-assignment uploads, saves, and on the client
+    # tiles/demography/brush.
+    extent_filter: dict | None = Field(sa_column=Column(JSONB, nullable=True))
     community_metadata_list: list[CommunityMetadata] | None = Field(
         sa_column=Column(JSON, nullable=True)
     )
@@ -410,6 +423,24 @@ class Document(TimeStampMixin, SQLModel, table=True):
     )
 
 
+class ExtentFilter(BaseModel):
+    """Stored and wire shape of `Document.extent_filter`."""
+
+    # Only county filters exist; any other layer is rejected.
+    layer: Literal["county"]
+    # 5-char county FIPS. Capped above the largest state's county count (TX, 254).
+    ids: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[0-9]{5}$")]],
+        PydanticField(min_length=1, max_length=300),
+    ]
+
+    @field_validator("ids")
+    @classmethod
+    def sort_and_dedupe_ids(cls, v: list[str]) -> list[str]:
+        # Duplicates would make the client's maplibre match filters invalid.
+        return sorted(set(v))
+
+
 class DocumentCreate(BaseModel):
     districtr_map_slug: str
     map_type: str | None = None
@@ -417,6 +448,8 @@ class DocumentCreate(BaseModel):
     metadata: DocumentMetadata | None = None
     copy_from_doc: str | int | None = None  # document_id to copy from
     assignments: list[list[str]] | None = None  # Option to load block assignments
+    # Restricts the plan to a set of areas; set once at creation.
+    extent_filter: ExtentFilter | None = None
     # Portal slug: when set, a draft submission is created alongside the
     # document (the map-from-portal auto-submit pathway).
     portal_id: str | None = None
@@ -473,6 +506,9 @@ class DocumentPublic(BaseModel):
     updated_at: datetime
     extent: list[float] | None = None
     map_metadata: DocumentMetadata | None
+    extent_filter: ExtentFilter | None = None
+    # Display names of extent_filter's areas, in the order of its ids.
+    extent_filter_names: list[str] | None = None
     access: DocumentShareStatus = DocumentShareStatus.edit
     # True when an edit password is set, so read-only viewers can be offered an
     # "unlock to edit" affordance. The hash itself is never exposed.

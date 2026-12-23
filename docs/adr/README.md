@@ -105,3 +105,4 @@ What follows, including what a later change would have to undo.
 | [0072](0072-maintenance-mode-gates-the-api.md) | Maintenance mode gates the API with a polled per-worker flag | 2026-11-18 | Accepted. Amends 0042. Amended by 0073 |
 | [0073](0073-cms-feature-flags.md) | CMS feature flags ride the site-settings snapshot and fail open | 2026-11-18 | Accepted. Amends 0072 |
 | [0075](0075-live-contiguity-fast-unlocked-autosave.md) | While contiguity is shown, autosave runs a few seconds after each edit, without the map lock | 2026-11-21 | Accepted. Amends 0025 |
+| [0076](0076-plan-extent-filter.md) | A plan can be limited to counties of its state module through `document.extent_filter` | 2026-12-23 | Accepted |
