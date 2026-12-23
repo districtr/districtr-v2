@@ -122,6 +122,7 @@ from sqlalchemy.sql.functions import coalesce
 from app.utils import (
     EXTENT_FILTER_CONDITION_SQL,
     extent_filter_bbox,
+    extent_ids_without_units,
     get_gerrydb_numeric_cols,
     update_or_select_district_stats,
     district_stats_to_feature_collection,
@@ -433,16 +434,41 @@ def create_document(
             num_communities = copied_document.num_communities
             community_metadata_list = copied_document.community_metadata_list
 
-    if data.extent_filter:
+    # A copy keeps its source's extent_filter: the copied assignments belong to
+    # it. A new plan's ids must each name an area with units in the module.
+    extent_filter: dict | None = None
+    if copied_document is not None:
+        if (
+            data.extent_filter is not None
+            and data.extent_filter.model_dump() != copied_document.extent_filter
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A copy keeps the source plan's extent_filter",
+            )
+        extent_filter = copied_document.extent_filter
+    elif data.extent_filter is not None:
         states = districtr_map.statefps or []
         if states and any(fips[:2] not in states for fips in data.extent_filter.ids):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="extent_filter may only list counties in this map's state(s)",
             )
+        empty_ids = extent_ids_without_units(
+            session, districtr_map.parent_layer, data.extent_filter.ids
+        )
+        if empty_ids:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "extent_filter lists counties with no units in this map: "
+                    + ", ".join(empty_ids)
+                ),
+            )
+        extent_filter = data.extent_filter.model_dump()
         # County-scoped plans start at 2 districts regardless of the map's
         # default; the count is editable in the editor on modifiable maps.
-        if copied_document is None and districtr_map.num_districts_modifiable:
+        if districtr_map.num_districts_modifiable:
             num_districts = 2
 
     # "Make a copy" sends the source's labels and order; check them like
@@ -489,6 +515,14 @@ def create_document(
     if document_map_type != "community":
         num_communities = None
         community_metadata_list = None
+    elif extent_filter is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "A community map covers its whole module; "
+                "extent_filter is for district plans"
+            ),
+        )
 
     # Reject copying across map_type boundaries: source and target must match, otherwise
     # assignments can't be carried over (community_assignments and assignments have
@@ -532,13 +566,7 @@ def create_document(
         num_districts=num_districts,
         num_communities=num_communities,
         community_metadata_list=community_metadata_list,
-        extent_filter=(
-            data.extent_filter.model_dump()
-            if data.extent_filter
-            else (
-                copied_document.extent_filter if copied_document is not None else None
-            )
-        ),
+        extent_filter=extent_filter,
     )
     session.add(new_document)
     session.flush()  # Flush to get the public_id assigned

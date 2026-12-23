@@ -130,12 +130,37 @@ def assert_safe_ident(name: str) -> str:
 # A document's extent_filter scopes its universe (stats totals, unassigned,
 # evaluation unit counts, zoom) to the units whose county FIPS — the first 5
 # chars of the bare path, after any "vtd:"-style prefix — is in the filter's
-# ids. Same rule as countyFipsOfPath on the frontend. A bare condition: the
-# caller supplies its own WHERE. Bind :extent_ids.
-EXTENT_FILTER_CONDITION_SQL = (
-    "LEFT(CASE WHEN path LIKE '%:%' THEN SPLIT_PART(path, ':', 2) "
-    "ELSE path END, 5) = ANY(:extent_ids)"
+# ids. Same rule as extent_county_of_path below and countyFipsOfPath on the
+# frontend. EXTENT_COUNTY_OF_PATH_SQL is a unit's county FIPS as an expression
+# over `path`; EXTENT_FILTER_CONDITION_SQL is a bare condition: the caller
+# supplies its own WHERE and binds :extent_ids.
+EXTENT_COUNTY_OF_PATH_SQL = (
+    "LEFT(CASE WHEN path LIKE '%:%' THEN SPLIT_PART(path, ':', 2) ELSE path END, 5)"
 )
+EXTENT_FILTER_CONDITION_SQL = f"{EXTENT_COUNTY_OF_PATH_SQL} = ANY(:extent_ids)"
+
+
+def extent_county_of_path(path: str) -> str:
+    """A unit's county FIPS, by the rule of EXTENT_COUNTY_OF_PATH_SQL."""
+    return (path.split(":")[1] if ":" in path else path)[:5]
+
+
+def extent_ids_without_units(
+    session: Session, parent_layer: str, extent_ids: list[str]
+) -> list[str]:
+    """The ids in `extent_ids` that no unit of `parent_layer` belongs to, sorted."""
+    layer = assert_safe_ident(parent_layer)
+    found = set(
+        session.execute(
+            text(
+                f"SELECT {EXTENT_COUNTY_OF_PATH_SQL} FROM gerrydb.{layer} "
+                f"WHERE {EXTENT_FILTER_CONDITION_SQL} GROUP BY 1"
+            ),
+            {"extent_ids": list(extent_ids)},
+        ).scalars()
+    )
+    return sorted(set(extent_ids) - found)
+
 
 _county_extent_cache: dict[tuple[str, tuple[str, ...]], list[float] | None] = {}
 

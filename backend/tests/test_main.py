@@ -3006,3 +3006,99 @@ def test_get_counties(client, monkeypatch):
 
     response = client.get("/api/counties")
     assert response.status_code == 422
+
+
+def test_extent_filter_copy_keeps_the_source_filter(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap
+):
+    """A copy carries every source assignment, so it keeps the source's filter:
+    a request naming another filter is refused, an equal one is accepted."""
+    county_filter = {"layer": "county", "ids": ["20209"]}
+    source = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": county_filter,
+        },
+    )
+    assert source.status_code == 201
+    source_id = source.json()["document_id"]
+    statewide = client.post(
+        "/api/create_document",
+        json={"districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    statewide_id = statewide.json()["document_id"]
+
+    def copy(copy_from_doc, extent_filter):
+        return client.post(
+            "/api/create_document",
+            json={
+                "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+                "copy_from_doc": copy_from_doc,
+                "extent_filter": extent_filter,
+            },
+        )
+
+    assert copy(source_id, {"layer": "county", "ids": ["20097"]}).status_code == 422
+    assert (
+        copy(source_id, {"layer": "county", "ids": ["20209", "20097"]}).status_code
+        == 422
+    )
+    assert copy(statewide_id, county_filter).status_code == 422
+
+    same = copy(source_id, county_filter)
+    assert same.status_code == 201
+    assert same.json()["extent_filter"] == county_filter
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"map_type": "community"}, {"document_type": "coi"}],
+    ids=["map-type", "document-type"],
+)
+def test_extent_filter_rejected_on_community_maps(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, payload
+):
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": {"layer": "county", "ids": ["20209"]},
+            **payload,
+        },
+    )
+    assert response.status_code == 422
+    assert "community map" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("statefps", [None, ["20"]], ids=["no-statefps", "statefps"])
+def test_extent_filter_rejects_counties_without_units(
+    client, session, ks_demo_view_census_total_vap_blocks_districtrmap, statefps
+):
+    """Every id must name a county with units in the module's parent layer,
+    whether or not the module lists its states."""
+    session.execute(
+        text(
+            "UPDATE districtrmap SET statefps = :statefps WHERE districtr_map_slug = :slug"
+        ),
+        {"statefps": statefps, "slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    session.commit()
+
+    def create(ids):
+        return client.post(
+            "/api/create_document",
+            json={
+                "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+                "extent_filter": {"layer": "county", "ids": ids},
+            },
+        )
+
+    response = create(["20209", "20999"])
+    assert response.status_code == 422
+    assert "20999" in response.json()["detail"]
+    assert "20209" not in response.json()["detail"]
+    if statefps is None:
+        # Without statefps, a county of another state fails the same check.
+        assert create(["40001"]).status_code == 422
+    assert create(["20209"]).status_code == 201
