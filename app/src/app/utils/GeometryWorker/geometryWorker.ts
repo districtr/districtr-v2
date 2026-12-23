@@ -1,5 +1,7 @@
 import {expose} from 'comlink';
 import centerOfMass from '@turf/center-of-mass';
+import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
+import bbox from '@turf/bbox';
 import {GeometryWorkerClass, MinGeoJSONFeature} from './geometryWorker.types';
 import {LngLatBoundsLike} from 'maplibre-gl';
 import polylabel from 'polylabel';
@@ -217,6 +219,28 @@ const GeometryWorker: GeometryWorkerClass = {
     }
     return index;
   },
+  getZoneBounds(zone) {
+    // Centroids, so this understates the zone's true extent; callers pad the fit.
+    const {ids, x, y, zones} = this.getPointIndex();
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let count = 0;
+    let last = -1;
+    for (let i = 0; i < zones.length; i++) {
+      if (zones[i] !== zone) continue;
+      count++;
+      last = i;
+      if (x[i] < minX) minX = x[i];
+      if (x[i] > maxX) maxX = x[i];
+      if (y[i] < minY) minY = y[i];
+      if (y[i] > maxY) maxY = y[i];
+    }
+    if (!count) return null;
+    // A lone unit's bbox is a point; its id lets zoomToBounds frame the real outline.
+    return {bbox: [minX, minY, maxX, maxY], geoIds: count === 1 ? [ids[last]] : undefined};
+  },
   async getMedianPoint(bounds: [number, number, number, number], activeZones: number[]) {
     const {centroids, dissolved} = this.getCentroidBoilerplate(bounds);
     const {x, y, pop, zones} = this.getPointIndex();
@@ -226,8 +250,10 @@ const GeometryWorker: GeometryWorkerClass = {
     // In-view points per zone; low-population points only as a last resort.
     const populated = new Map<number, number[]>();
     const fallback = new Map<number, number>();
+    let inView = 0;
     for (let i = 0; i < x.length; i++) {
       if (x[i] < minLon || x[i] > maxLon || y[i] < minLat || y[i] > maxLat) continue;
+      inView++;
       const zone = zones[i];
       if (!active.has(zone)) continue;
       if (pop[i] >= MIN_POPULATION) {
@@ -287,6 +313,7 @@ const GeometryWorker: GeometryWorkerClass = {
     return {
       centroids,
       dissolved,
+      inView,
     };
   },
   async getCentroidsFromView({bounds, activeZones, strategy = 'median-point'}) {
@@ -320,6 +347,20 @@ const GeometryWorker: GeometryWorkerClass = {
       type: 'FeatureCollection',
       features,
     };
+  },
+  getIdsInPolygons(geometries) {
+    const {ids, x, y} = this.getPointIndex();
+    const shapes = geometries.map(geometry => ({geometry, box: bbox(geometry)}));
+    const inside: string[] = [];
+    for (let i = 0; i < ids.length; i++) {
+      const p = [x[i], y[i]];
+      const hit = shapes.some(
+        ({geometry, box: [w, s, e, n]}) =>
+          p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n && booleanPointInPolygon(p, geometry)
+      );
+      if (hit) inside.push(ids[i]);
+    }
+    return inside;
   },
   setPublicFeatures(features: GeoJSON.Feature[]) {
     const points: GeoJSON.Feature<GeoJSON.Point>[] = [];

@@ -227,14 +227,19 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
           summaryType,
           coalitionGroups,
         })
-      : undefined;
+      : isVoterHistory
+        ? (demographyService.universeTotals ?? undefined) // the whole map's two-party shares
+        : undefined;
 
   const baseRows: DemographyTableDataRow[] = (() => {
     if (singleZone != null) {
       const filtered = zoneData.filter(r => r.zone === singleZone);
       return [...filtered, ...(universeRow ? [universeRow] : [])];
     }
-    return [...zoneData, ...(universeRow ? [universeRow] : [])];
+    // The unassigned row (zone null) only once something is left unassigned:
+    // with every unit painted it has nothing to show.
+    const shown = zoneData.filter(r => r.zone != null || (r.total_pop_20 ?? 0) > 0);
+    return [...shown, ...(universeRow ? [universeRow] : [])];
   })();
 
   const compareDistricts = byZoneOrder(zoneOrder);
@@ -243,8 +248,8 @@ const DemographyTable: React.FC<DemographyTableProps> = ({
     const bIsUniverse = Boolean((b as Record<string, unknown>).__isUniverse) || b.zone === 0;
     if (aIsUniverse) return 1;
     if (bIsUniverse) return -1;
-    if (a.zone === undefined) return 1;
-    if (b.zone === undefined) return -1;
+    if (a.zone == null) return 1;
+    if (b.zone == null) return -1;
     if (mapMode === MAP_MODES.COI) {
       return compareCoiZonesByRenderOrder(a.zone as number, b.zone as number, communities);
     }
@@ -408,13 +413,9 @@ const DemographyTableBody: React.FC<DemographyTableBodyProps> = ({rows, ...props
           // Stable per-row key so React reconciles correctly when the rows
           // array is re-ordered (e.g., universe/unassigned swap). Array-index
           // keys would otherwise force re-mounts / miss updates. Unassigned
-          // (zone === undefined) and universe rows need distinct keys.
+          // (zone == null) and universe rows need distinct keys.
           key={
-            typeof row.zone === 'number'
-              ? row.zone
-              : row.zone === undefined
-                ? 'unassigned'
-                : 'universe'
+            typeof row.zone === 'number' ? row.zone : row.zone == null ? 'unassigned' : 'universe'
           }
           {...props}
           row={row}
@@ -439,7 +440,8 @@ const DemographyTableRow: React.FC<DemographyTableRowProps> = ({
   pov,
 }) => {
   const isUniverse = Boolean((row as Record<string, unknown>).__isUniverse) || row.zone === 0;
-  const isUnassigned = !isUniverse && row.zone === undefined;
+  // Unassigned is zone == null (null or undefined), never a district number.
+  const isUnassigned = !isUniverse && row.zone == null;
   const label = useZoneLabel((row.zone as number) ?? 0);
   const zoneName = isUniverse ? (
     'Overall'

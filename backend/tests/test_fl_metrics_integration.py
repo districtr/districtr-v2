@@ -156,6 +156,7 @@ FL_MAP_SLUG = "fl_districtr_view_v2"
 FL_VTD_TABLE = "fl_districtr_vtd_view_v2"
 FL_BLOCK_TABLE = "fl_districtr_block_view_v2"
 FL_VIEW_NAME = "fl_districtr_view_v2"
+FL_STATEFPS = ["12"]
 
 # ── report-validated expected values ─────────────────────────────────────────
 # Partisan metrics are in **Democratic POV** (positive = Dem advantage),
@@ -505,10 +506,18 @@ def fl_view(integration_engine, fl_in_gerrydb):
 def fl_map(integration_engine, fl_view) -> str:
     """Create the shatterable DistrictrMap and populate parent–child edges.
 
-    Returns the map UUID.  Skipped if the map already exists.
+    Returns the map UUID.  An existing map is reused: the integration database
+    persists across runs, so its row may come from an older version of this
+    fixture, and the state codes the compactness metrics read are set on it.
     """
     existing_uuid = _map_exists(integration_engine, FL_MAP_SLUG)
     if existing_uuid:
+        with Session(integration_engine) as session:
+            session.execute(
+                text("UPDATE districtrmap SET statefps = :statefps WHERE uuid = :uuid"),
+                {"statefps": FL_STATEFPS, "uuid": existing_uuid},
+            )
+            session.commit()
         return existing_uuid
 
     with Session(integration_engine) as session:
@@ -520,7 +529,7 @@ def fl_map(integration_engine, fl_view) -> str:
             parent_layer=FL_VTD_TABLE,
             child_layer=FL_BLOCK_TABLE,
             num_districts=28,
-            statefps=["12"],
+            statefps=FL_STATEFPS,
         )
         session.commit()
 

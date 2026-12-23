@@ -7,7 +7,13 @@ import {DEMOGRAPHICS_SOURCE} from '@components/sidebar/DataSourceCitation';
  * The notes a report can carry, in the order the Notes section lists them: the
  * order in which the report first points at each.
  */
-const REPORT_NOTES = ['geography', 'population', 'electionResults', 'freedomToVoteTest'] as const;
+const REPORT_NOTES = [
+  'geography',
+  'population',
+  'electionResults',
+  'freedomToVoteTest',
+  'efficiencyGap',
+] as const;
 export type ReportNoteKey = (typeof REPORT_NOTES)[number];
 
 /** Where the report's data come from: one note per kind of data. */

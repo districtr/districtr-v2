@@ -9,6 +9,7 @@ import {useMapControlsStore} from '@/app/store/mapControlsStore';
 import {type GeoUnit, GEO_UNITS, GEO_UNIT_LABELS} from '@constants/document/geoUnits';
 import {useIsSingleCounty} from '@/app/hooks/useIsSingleCounty';
 import {useHoverHandlers} from './HoverTrigger';
+import {countySplitStats} from './countySplits';
 
 const GEO_UNIT_DESCRIPTIONS: Record<GeoUnit, string> = {
   [GEO_UNITS.VTD]:
@@ -21,12 +22,26 @@ const GEO_UNIT_DESCRIPTIONS: Record<GeoUnit, string> = {
 
 type CountyShowMode = EvalOptions['countyShowMode'];
 const COUNTY_SHOW_MODE_LABEL: Record<CountyShowMode, string> = {
-  'overly-split-only': 'Excessively split counties',
   all: 'All counties',
+  unforced: 'Unforced splits',
 };
 
 // The row whose county the map highlights takes the hover chips' tint.
 const HOVERED_ROW_CLASS = 'hover:bg-[var(--accent-a3)] focus-visible:bg-[var(--accent-a3)]';
+
+/** A row of the county-splits table: a figure and its name. */
+const SummaryRow: React.FC<{name: string; value: number}> = ({name, value}) => (
+  <Table.Row>
+    <Table.Cell justify="center">
+      <Text size="2">{name}</Text>
+    </Table.Cell>
+    <Table.Cell justify="center">
+      <Text size="2" weight="bold">
+        {value.toLocaleString()}
+      </Text>
+    </Table.Cell>
+  </Table.Row>
+);
 
 interface CountySplitsSectionProps {
   evaluation: DocumentEvaluation;
@@ -61,32 +76,17 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
     counties.forEach(county => (zonesByCounty[county] ??= []).push(Number(zone)))
   );
 
-  const allEntries = Object.entries(countyPieces)
-    .map(([geoid, {total_pop: pop, pieces: actual, name}]) => ({geoid, pop, actual, name}))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const splitCounties = allEntries.filter(e => e.actual >= 2).length;
-  const overlySplitSet =
-    idealPop !== null
-      ? new Set(allEntries.filter(e => e.actual > Math.ceil(e.pop / idealPop)).map(e => e.geoid))
-      : new Set<string>();
-  // Excessively split counties come in two flavors, shown separately in the
-  // summary: a small county (population under one ideal district) split at
-  // all, vs. a large county split into more pieces than its own size
-  // requires. Same combined set as before drives the table/dropdown filter.
-  const smallSplitCount =
-    idealPop !== null
-      ? allEntries.filter(e => overlySplitSet.has(e.geoid) && e.pop < idealPop).length
-      : null;
-  const largeExcessiveSplitCount =
-    idealPop !== null
-      ? allEntries.filter(e => overlySplitSet.has(e.geoid) && e.pop >= idealPop).length
-      : null;
+  const {
+    counties: allEntries,
+    splitCount: splitCounties,
+    unforcedGeoids,
+    smallSplitCount,
+    largeUnforcedCount,
+    totalPieces,
+  } = countySplitStats(countyPieces, idealPop);
 
   const displayedEntries =
-    showMode === 'overly-split-only'
-      ? allEntries.filter(e => overlySplitSet.has(e.geoid))
-      : allEntries;
+    showMode === 'unforced' ? allEntries.filter(e => unforcedGeoids.has(e.geoid)) : allEntries;
 
   // Derived unit assignment counts
   const unitSplitCount = assignedUnits?.split_count ?? 0;
@@ -155,9 +155,13 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
       {/* County Splits */}
       <EvalSubheading>County Splits</EvalSubheading>
       <Text size="2" mb="3" as="p">
-        A county is <strong>split</strong> when its population is divided across two or more
+        A county is called <strong>split</strong> when its population is divided across two or more
         districts. Let&apos;s say a county is a <strong>small county</strong> (with respect to a
-        districting plan) if its population is smaller than the ideal size of a district.
+        districting plan) if its population is smaller than the ideal size of a district, otherwise
+        it&apos;s a <strong>large county</strong>. And we&apos;ll say that{' '}
+        <strong>unforced splits</strong> are those that result in more pieces than would have been
+        necessary in that county. The <strong>county pieces</strong> in a plan are gotten by adding
+        up over each county the number of districts that it touches.
       </Text>
 
       {!isSingleCounty && !isReport && (
@@ -175,63 +179,31 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
         </Flex>
       )}
 
-      <EvalTableTitle spaced>Counts of split counties</EvalTableTitle>
+      <EvalTableTitle spaced>County splits in this plan</EvalTableTitle>
       <div style={{width: 'fit-content'}}>
         <Table.Root size="1" mb="3" variant="surface">
           <Table.Body>
-            <Table.Row>
-              <Table.Cell justify="center">
-                <Text size="2">Total counties</Text>
-              </Table.Cell>
-              <Table.Cell justify="center">
-                <Text size="2" weight="bold">
-                  {allEntries.length}
-                </Text>
-              </Table.Cell>
-            </Table.Row>
-            <Table.Row>
-              <Table.Cell justify="center">
-                <Text size="2">Number of counties that are split</Text>
-              </Table.Cell>
-              <Table.Cell justify="center">
-                <Text size="2" weight="bold">
-                  {splitCounties}
-                </Text>
-              </Table.Cell>
-            </Table.Row>
+            <SummaryRow name="Total counties" value={allEntries.length} />
+            <SummaryRow name="Split counties" value={splitCounties} />
             {smallSplitCount !== null && (
-              <Table.Row>
-                <Table.Cell justify="center">
-                  <Text size="2">Number of small counties that are split</Text>
-                </Table.Cell>
-                <Table.Cell justify="center">
-                  <Text size="2" weight="bold">
-                    {smallSplitCount}
-                  </Text>
-                </Table.Cell>
-              </Table.Row>
+              <SummaryRow
+                name="Small counties with splits (always unforced)"
+                value={smallSplitCount}
+              />
             )}
-            {largeExcessiveSplitCount !== null && (
-              <Table.Row>
-                <Table.Cell justify="center">
-                  <Text size="2">Number of large counties that are excessively split</Text>
-                </Table.Cell>
-                <Table.Cell justify="center">
-                  <Text size="2" weight="bold">
-                    {largeExcessiveSplitCount}
-                  </Text>
-                </Table.Cell>
-              </Table.Row>
+            {largeUnforcedCount !== null && (
+              <SummaryRow name="Large counties with unforced splits" value={largeUnforcedCount} />
             )}
+            <SummaryRow name="Total county pieces" value={totalPieces} />
           </Table.Body>
         </Table.Root>
       </div>
 
       {/* On screen the title sits beside the selector. The report has no selector,
-          and its caption names the selection and stands only above a table. */}
+              and its caption names the selection and stands only above a table. */}
       {!isReport && (
         <Flex align="center" gap="2" mb="2" mt="4" justify="end">
-          <EvalTableTitle inline>Counties</EvalTableTitle>
+          <EvalTableTitle inline>Population and pieces by county</EvalTableTitle>
           <Flex align="center" gap="1" style={{marginLeft: 'auto'}}>
             <Text size="1" color="gray">
               Show
@@ -261,7 +233,7 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
       )}
       {idealPop !== null && displayedEntries.length > 0 && (
         <EvalTableTitle reportOnly spaced>
-          {showMode === 'all' ? 'Splits of all counties' : 'Excessively split counties'}
+          Population and pieces by county{showMode === 'all' ? '' : ', unforced splits only'}
         </EvalTableTitle>
       )}
       {idealPop === null ? (
@@ -319,9 +291,9 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {displayedEntries.map(({geoid, pop, actual, name}) => {
+                {displayedEntries.map(({geoid, pop, pieces, name}) => {
                   const worth = idealPop !== null ? pop / idealPop : null;
-                  const isOverlySplit = overlySplitSet.has(geoid);
+                  const isUnforced = unforcedGeoids.has(geoid);
                   return (
                     <Table.Row
                       key={geoid}
@@ -346,8 +318,8 @@ export const CountySplitsSection: React.FC<CountySplitsSectionProps> = ({evaluat
                         justify="center"
                         style={{paddingRight: 'calc(var(--table-cell-padding) + 8px)'}}
                       >
-                        <Text size="2" color={isOverlySplit ? 'red' : undefined}>
-                          {actual}
+                        <Text size="2" color={isUnforced ? 'red' : undefined}>
+                          {pieces}
                         </Text>
                       </Table.Cell>
                     </Table.Row>

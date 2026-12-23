@@ -25,7 +25,7 @@ import {Source, Layer} from 'react-map-gl/maplibre';
 import {useColorScheme} from '@/app/hooks/useColorScheme';
 import {throttle} from 'lodash';
 import {fitsBadge, zoneLabel, type ZoneAliases} from '@/app/utils/zoneLabels';
-import {ExpressionSpecification, FilterSpecification} from 'maplibre-gl';
+import {ExpressionSpecification, FilterSpecification, type Map as MapLibreMap} from 'maplibre-gl';
 
 // Basemap place-name source layers: protomaps (minimal/streets) and MapTiler (satellite).
 const PLACE_LABEL_SOURCE_LAYERS = new Set([
@@ -172,6 +172,24 @@ const PopulationTextLayer: React.FC<{child?: boolean}> = ({child = false}) => {
   );
 };
 
+// Close-up: few enough units in view, or zoomed in far enough, that every
+// population number matters, including the one under a district's badge.
+const CLOSE_UP_MAX_UNITS = 50;
+const CLOSE_UP_MIN_ZOOM = 14;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+/** A badge's point, moved off the unit it sits on so that unit's population
+ * number shows: 18px at z5 to 34px at z15, clearing the badge's 10 to 16px
+ * radius. The direction is fixed per district, so a badge stays put across pans;
+ * golden-angle steps scatter it without consecutive districts pointing alike.
+ * ponytail: shifted in map coordinates on each update, so mid-zoom the distance
+ * scales with the zoom until moveend re-places it. */
+const spreadPoint = (map: MapLibreMap, zone: number, lngLat: GeoJSON.Position) => {
+  const distance = 18 + 16 * Math.min(1, Math.max(0, (map.getZoom() - 5) / 10));
+  const angle = zone * GOLDEN_ANGLE;
+  const {x, y} = map.project(lngLat as [number, number]);
+  return map.unproject([x + distance * Math.cos(angle), y + distance * Math.sin(angle)]).toArray();
+};
+
 const labelProperties = (zone: number, aliases: ZoneAliases) => {
   const label = zoneLabel(zone, aliases);
   return {label, short: fitsBadge(label)};
@@ -221,6 +239,12 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
     return getZonesWithDescriptions();
   }, [getZonesWithDescriptions, zoneDescriptions]);
   const lastLabelData = useRef('');
+  // In a close-up with population numbers on, badges move off their unit and
+  // stop hiding the numbers.
+  const [spread, setSpread] = useState(false);
+  const showPopulationNumbers = useMapControlsStore(
+    state => state.mapOptions.showPopulationNumbers
+  );
   const addZoneMetaLayers = async () => {
     const showZoneNumbers = useMapControlsStore.getState().mapOptions.showZoneNumbers;
     const map = useMapStore.getState().getMapRef();
@@ -248,9 +272,23 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
         strategy: 'median-point',
       });
       if (geoms) {
+        const spread =
+          !!useMapControlsStore.getState().mapOptions.showPopulationNumbers &&
+          ((geoms.inView ?? Infinity) < CLOSE_UP_MAX_UNITS || map.getZoom() >= CLOSE_UP_MIN_ZOOM);
+        setSpread(spread);
         // Add hasComments property to each feature (used by map layer filters)
         const enrichedFeatures = geoms.centroids.features.map(feature => ({
           ...feature,
+          geometry: spread
+            ? {
+                ...feature.geometry,
+                coordinates: spreadPoint(
+                  map,
+                  feature.properties?.zone,
+                  feature.geometry.coordinates
+                ),
+              }
+            : feature.geometry,
           properties: {
             ...feature.properties,
             hasComments: zonesWithDescriptionSet.has(feature.properties?.zone),
@@ -283,6 +321,7 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
     handleUpdate();
   }, [
     showZoneNumbers,
+    showPopulationNumbers,
     zoneAssignments,
     mapRenderingState,
     appLoadingState,
@@ -335,16 +374,16 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
           badge layers below anchor to it (beforeId), keeping it topmost: MapLibre
           places it first with 'never', so population labels ('never' / 'cooperative')
           yield to it; the visible badge layers stay 'always' so crowded districts all
-          keep a number. */}
+          keep a number. Off while spread, so numbers show under the badges. */}
       <Layer
         id={CANONICAL_LAYER_IDS.ZONE_LABELS.COLLIDER}
         type="symbol"
         source={ZONE_LABEL_SOURCE_ID}
         layout={{
-          visibility: 'visible',
+          visibility: spread ? 'none' : 'visible',
           'text-field': ['get', 'label'],
           'text-font': ['Barlow Bold'],
-          'text-size': zoomStops(scale, 5, 12, 10, 16, 15, 20),
+          'text-size': zoomStops(scale, 5, 12, 10, 16, 15, 17),
           'text-padding': zoomStops(scale, 5, 5, 10, 8, 15, 10),
           'text-overlap': 'never',
         }}
@@ -363,7 +402,7 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
         filter={['any', ['get', 'short'], lockedFilter]}
         paint={{
           'circle-color': '#fff',
-          'circle-radius': zoomStops(scale, 5, 10, 10, 15, 15, 18),
+          'circle-radius': zoomStops(scale, 5, 10, 10, 15, 15, 16),
           'circle-opacity': labelOpacity(0.9),
           'circle-stroke-opacity': labelOpacity(1),
           'circle-stroke-color': ZONE_LABEL_STYLE(colorScheme) || '#000',
@@ -379,10 +418,11 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
           visibility: 'visible',
           'text-field': ['get', 'label'],
           'text-font': ['Barlow Bold'],
-          'text-size': zoomStops(scale, 5, 12, 10, 16, 15, 20),
+          'text-size': zoomStops(scale, 5, 12, 10, 16, 15, 17),
           'text-anchor': 'center',
           'text-offset': [0, 0],
           'text-allow-overlap': true,
+          'text-ignore-placement': spread,
         }}
         paint={{
           'text-color': '#000',
@@ -399,8 +439,9 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
         layout={{
           visibility: 'visible',
           'icon-image': 'lock',
-          'icon-size': zoomStops(scale, 5, 0.8, 10, 1.0, 15, 1.2),
+          'icon-size': zoomStops(scale, 5, 0.8, 10, 1.0, 15, 1.05),
           'icon-allow-overlap': true,
+          'icon-ignore-placement': spread,
         }}
         paint={{'icon-opacity': labelOpacity(1)}}
         filter={lockedFilter}
@@ -414,9 +455,9 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
           visibility: 'visible',
           'text-field': ['get', 'label'],
           'text-font': ['Barlow Bold'],
-          'text-size': zoomStops(scale, 5, 11, 10, 14, 15, 16),
+          'text-size': zoomStops(scale, 5, 11, 10, 14, 15, 15),
           // Centered on the district; under the lock badge when locked, whose
-          // radius grows from 10 to 18px.
+          // radius grows from 10 to 16px.
           'text-anchor': ['case', lockedFilter, 'top', 'center'],
           'text-offset': [
             'interpolate',
@@ -429,6 +470,7 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
           ],
           // Like the badges: always shown, never dropped for a basemap label.
           'text-allow-overlap': true,
+          'text-ignore-placement': spread,
         }}
         paint={{
           'text-color': '#000',
@@ -471,7 +513,7 @@ const ZoneNumbersLayer: React.FC<{scale?: number}> = ({scale = 1}) => {
             10,
             ['literal', [9 * scale, -9 * scale]],
             15,
-            ['literal', [11 * scale, -11 * scale]],
+            ['literal', [10 * scale, -10 * scale]],
           ],
         }}
         layout={{

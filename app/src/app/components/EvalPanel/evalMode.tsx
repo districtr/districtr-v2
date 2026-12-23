@@ -1,5 +1,12 @@
 'use client';
 import {createContext, useContext} from 'react';
+import {
+  FTV_DEFAULT_MEASURE,
+  FTV_DEFAULT_THRESHOLD_PERCENT,
+  FTV_MEASURE_LABELS,
+  FTV_THRESHOLD_PERCENTS,
+  type FtvMeasure,
+} from './freedomToVote';
 
 /**
  * How the evaluation components lay themselves out: `screen` is the interactive
@@ -17,13 +24,15 @@ export const useIsReport = (): boolean => useContext(EvalModeContext) === 'repor
 /**
  * The evaluation's selectors and the choices each offers, in the order a selector
  * lists them. The option type, the check on a report link and the selectors' items
- * all come from these lists. `competitiveBand` is in points either side of 50-50.
+ * all come from these lists. `ftvThresholdPercent` is in percent of the seats, and
+ * `competitiveBand` in points either side of 50-50.
  */
 export const EVAL_OPTION_VALUES = {
-  deviationView: ['both', 'top_to_bottom', 'max_absolute'],
-  countyShowMode: ['overly-split-only', 'all'],
+  countyShowMode: ['all', 'unforced'],
   electionShowMode: ['all', 'ftv-only'],
   pov: ['dem', 'rep'],
+  ftvMeasure: Object.keys(FTV_MEASURE_LABELS) as FtvMeasure[],
+  ftvThresholdPercent: FTV_THRESHOLD_PERCENTS.map(String),
   competitiveBand: ['2', '3', '5', '7', '10'],
 } as const;
 
@@ -37,10 +46,11 @@ export type EvalOptions = {
 };
 
 export const DEFAULT_EVAL_OPTIONS: EvalOptions = {
-  deviationView: 'top_to_bottom',
-  countyShowMode: 'overly-split-only',
+  countyShowMode: 'unforced',
   electionShowMode: 'all',
   pov: 'dem',
+  ftvMeasure: FTV_DEFAULT_MEASURE,
+  ftvThresholdPercent: String(FTV_DEFAULT_THRESHOLD_PERCENT),
   competitiveBand: '3',
 };
 

@@ -41,7 +41,7 @@ What follows, including what a later change would have to undo.
 | [0005](0005-docker-compose-dev-env.md) | Docker Compose as the standard development environment | 2024-09-23 | Accepted |
 | [0006](0006-shatter-parent-child-model.md) | Two-level parent/child model for shattering | 2024-10-16 | Accepted. Amended by 0052 |
 | [0007](0007-plain-object-store-state.md) | Map instance behind a getter; `Set`/`Map` stay in store state | 2024-10-17 | Accepted |
-| [0008](0008-tiles-from-object-storage.md) | Tiles served from object storage via HTTP range requests | 2024-10-21 | Accepted |
+| [0008](0008-tiles-from-object-storage.md) | Tiles served from object storage via HTTP range requests | 2024-10-21 | Accepted. Amended by 0070 |
 | [0009](0009-format-lint-stance.md) | Format/lint stance: Prettier gated, ESLint available but not gating | 2024-10-28 | Accepted |
 | [0010](0010-districtrmap-soft-delete.md) | Soft delete for DistrictrMap | 2024-11-18 | Accepted. Amended by 0056 |
 | [0011](0011-web-workers-comlink.md) | Heavy geometry/tabular work in Web Workers via Comlink | 2024-12-23 | Accepted |
@@ -56,7 +56,7 @@ What follows, including what a later change would have to undo.
 | [0022](0022-share-model-public-ids.md) | Share model: the document UUID is the edit capability; public ids for everything else | 2025-08-06 | Accepted |
 | [0023](0023-comment-moderation.md) | Comment moderation: OpenAI moderation API with local-lexicon fallback | 2025-09-02 | Superseded by 0059 and 0060 |
 | [0024](0024-district-unions-cache.md) | district_unions: precomputed per-district cache table | 2025-09-05 | Accepted. Amended by 0047 and 0069 |
-| [0025](0025-save-sync-model.md) | Save/sync model: IndexedDB drafts, automated server sync, derived dirtiness | 2025-12-19 | Accepted |
+| [0025](0025-save-sync-model.md) | Save/sync model: IndexedDB drafts, automated server sync, derived dirtiness | 2025-12-19 | Accepted. Amended by 0068 and 0075 |
 | [0026](0026-bun-runtime.md) | Bun as frontend runtime | 2025-12-19 | Accepted |
 | [0027](0027-per-plan-num-districts.md) | num_districts: a per-plan override of the module value | 2026-02-03 | Accepted |
 | [0028](0028-map-layer-separation.md) | Map drawing split into per-scope layer components | 2026-02-18 | Accepted |
@@ -100,6 +100,8 @@ What follows, including what a later change would have to undo.
 | [0067](0067-nightly-district-stats-refresh.md) | District stats publish nightly for idle plans, not on every save | 2026-11-06 | Accepted. Amends 0047. Amended by 0069 |
 | [0068](0068-jsonb-assignments-hash-checked-saves.md) | District assignments stored as one jsonb row; saves are checked by hash | 2026-11-07 | Accepted. Amends 0025 and 0046 |
 | [0069](0069-district-unions-eviction.md) | district_unions rows are evicted after two weeks | 2026-11-09 | Accepted. Amends 0024 and 0067 |
+| [0070](0070-district-tiles-from-cloudflare-worker.md) | District tiles served by a Cloudflare Worker, blocks loaded when a plan needs them | 2026-11-11 | Accepted. Amends 0008 |
 | [0071](0071-compactness-exemplars-sampled.md) | Compactness exemplars are a seeded sample of the 118th Congress districts | 2026-11-12 | Accepted |
 | [0072](0072-maintenance-mode-gates-the-api.md) | Maintenance mode gates the API with a polled per-worker flag | 2026-11-18 | Accepted. Amends 0042. Amended by 0073 |
 | [0073](0073-cms-feature-flags.md) | CMS feature flags ride the site-settings snapshot and fail open | 2026-11-18 | Accepted. Amends 0072 |
+| [0075](0075-live-contiguity-fast-unlocked-autosave.md) | While contiguity is shown, autosave runs a few seconds after each edit, without the map lock | 2026-11-21 | Accepted. Amends 0025 |

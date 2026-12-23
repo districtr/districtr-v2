@@ -1,6 +1,6 @@
 'use client';
 import {useDemographyStore} from '@/app/store/demography/demographyStore';
-import {MapControlsStore, useMapControlsStore} from '@/app/store/mapControlsStore';
+import {MapControlsStore, mapHasUnitData, useMapControlsStore} from '@/app/store/mapControlsStore';
 import {useToolbarStore} from '@/app/store/toolbarStore';
 import {formatNumber} from '@/app/utils/numbers';
 import {GearIcon, MinusIcon, PlusIcon} from '@radix-ui/react-icons';
@@ -76,9 +76,13 @@ export const MapPanel: React.FC<MapPanelProps> = ({columnGroup}) => {
   const coalitionsEnabled = useCoalitionsEnabled();
   const isOverlay = demographicDisplayMode === DEMOGRAPHIC_MODES.OVERLAY;
   // Draw mode keeps the choropleth simple: overlay only, no side-by-side view.
-  const displayModes = superDraw
-    ? mapDisplayModes
-    : mapDisplayModes.filter(m => m.value !== DEMOGRAPHIC_MODES.SIDE_BY_SIDE);
+  // Sized circles sit on unit centroids, which the district View map lacks.
+  const unitData = useMapControlsStore(mapHasUnitData);
+  const displayModes = mapDisplayModes.filter(
+    m =>
+      (superDraw || m.value !== DEMOGRAPHIC_MODES.SIDE_BY_SIDE) &&
+      (unitData || m.value !== DEMOGRAPHIC_MODES.SIZED_CIRCLES)
+  );
 
   const variable = useDemographyStore(state => state.variable);
   const variant = useDemographyStore(state => state.variant);

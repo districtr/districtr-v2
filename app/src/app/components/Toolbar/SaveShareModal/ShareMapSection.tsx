@@ -10,12 +10,16 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const password = useSaveShareStore(state => state.password);
   const setPassword = useSaveShareStore(state => state.setPassword);
+  const passwordError = useSaveShareStore(state => state.passwordError);
   const sharingMode = useSaveShareStore(state => state.sharingMode);
   const setSharingMode = useSaveShareStore(state => state.setSharingMode);
   const updatePassword = useSaveShareStore(state => state.updatePassword);
   const mapDocument = useMapStore(state => state.mapDocument);
   const userMap = useIdbDocument(mapDocument?.document_id);
   const handleSetPassword = (password: string) => updatePassword(mapDocument, password);
+  // Both, not IndexedDB alone: a refused (409) password is cleared from the
+  // store before this component's IndexedDB copy refreshes.
+  const passwordSaved = !!userMap?.password && !!password;
 
   if (!mapDocument || !isEditing) {
     return null;
@@ -62,11 +66,18 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
             <TextField.Root
               value={password}
               onChange={e => setPassword(e.target.value)}
-              disabled={!!userMap?.password}
+              disabled={passwordSaved}
               className="flex-1"
-              placeholder={password || 'Enter a password for your map'}
+              // No local copy (another device, cleared storage): say a password
+              // exists rather than invite a different one that will 409.
+              placeholder={
+                password ||
+                (mapDocument.password_required
+                  ? 'A password is already set. Enter it to share with it'
+                  : 'Enter a password for your map')
+              }
             />
-            {userMap?.password ? (
+            {passwordSaved ? (
               <Button variant="soft" onClick={() => setShowPassword(p => !p)}>
                 {showPassword ? <EyeClosedIcon /> : <EyeOpenIcon />}
               </Button>
@@ -76,6 +87,11 @@ export const ShareMapSection: React.FC<{isEditing: boolean}> = ({isEditing}) => 
               </Button>
             ) : null}
           </Flex>
+          {passwordError && (
+            <Text size="2" color="red" role="alert">
+              {passwordError}
+            </Text>
+          )}
         </Flex>
       )}
     </Flex>

@@ -4,20 +4,12 @@ import {
   MapGeoJSONFeature,
   Map as MaplibreMap,
 } from 'maplibre-gl';
-import {BLOCK_HOVER_LAYER_ID} from '@/app/constants/map/layerIds';
+import {BLOCK_HOVER_LAYER_ID, COUNTY_SOURCE_ID} from '@/app/constants/map/layerIds';
+import {useOverlayStore} from '@/app/store/overlayStore';
 import {boxAroundPoint} from '@utils/map/bboxAroundPoint';
 import {filterFeatures} from '@utils/map/filterFeatures';
 import {fastUniqBy} from '@utils/arrays';
 import {demographyService} from '../demography/demographyService';
-
-/**
- * Module-scoped memo of the last computed result, keyed by the sorted set of
- * county FIPS codes under the brush. Consecutive mousemove events over the
- * same set of counties (the common case while dragging) skip the
- * demography lookup + filterFeatures pass entirely.
- */
-let lastCountyKey: string | null = null;
-let lastResult: MapGeoJSONFeature[] | undefined;
 
 /**
  * getFeaturesIntersectingCounties
@@ -43,11 +35,7 @@ export const getFeaturesIntersectingCounties = (
     layers: ['counties_fill'],
   });
 
-  if (!countyFeatures?.length) {
-    lastCountyKey = null;
-    lastResult = undefined;
-    return;
-  }
+  if (!countyFeatures?.length) return;
 
   const distinctCounties = fastUniqBy(
     countyFeatures.map(feature => ({
@@ -56,24 +44,26 @@ export const getFeaturesIntersectingCounties = (
     'fips'
   );
 
-  // filterLocked is part of the key: the inspector writes unfiltered entries,
-  // and a brush click at the same spot must not replay one onto locked units.
-  const countyKey =
-    distinctCounties
-      .map(({fips}) => fips)
-      .sort()
-      .join(',') + `|${filterLocked}`;
-
-  if (countyKey === lastCountyKey) {
-    return lastResult;
-  }
-  lastCountyKey = countyKey;
-
-  const blockFeatures = distinctCounties.flatMap(({fips}) => demographyService.getFiltered(fips));
-
-  lastResult = filterFeatures({
-    _features: blockFeatures,
+  // The county's units come from the demography table, which has no geometry,
+  // so a mask can't clip them by shape here. A county mask keeps the brush to
+  // that county; any other mask, to the units worked out when it was picked.
+  // ponytail: those are units whose points fall inside, where the regular brush
+  // wants 25% of the area, so the two can differ on edge units.
+  const {paintConstraint} = useOverlayStore.getState();
+  const countyMask = paintConstraint?.overlayId === COUNTY_SOURCE_ID;
+  const counties = countyMask
+    ? distinctCounties.filter(({fips}) => fips === paintConstraint.featureId)
+    : distinctCounties;
+  // getFiltered caches each county's units. The filter runs on every call: it
+  // reads the locks, selected district and assignments, which change between
+  // clicks in the same county (#872).
+  const units = counties.flatMap(({fips}) => demographyService.getFiltered(fips));
+  return filterFeatures({
+    _features:
+      paintConstraint && !countyMask
+        ? units.filter(f => paintConstraint.unitIds?.has(String(f.id)))
+        : units,
     filterLocked,
+    filterOverlayFeatures: false,
   });
-  return lastResult;
 };

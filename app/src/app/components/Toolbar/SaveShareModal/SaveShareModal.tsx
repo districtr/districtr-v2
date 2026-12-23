@@ -44,6 +44,7 @@ export const SaveShareModal: React.FC<{
   const {isOutdated, save} = useMapSaveStatus();
   const sharingMode = useSaveShareStore(state => state.sharingMode);
   const sharePassword = useSaveShareStore(state => state.password);
+  const passwordError = useSaveShareStore(state => state.passwordError);
   // Without a password, the editable share link contains the secret UUID.
   const isSecretEditLink = sharingMode === ACCESS_STATES.EDIT && !sharePassword;
 
@@ -139,11 +140,7 @@ export const SaveShareModal: React.FC<{
           {isEditing ? (
             <Flex direction="column" gap="2" className="mt-4">
               <Flex direction="row" gap="2" justify="between">
-                <Button
-                  variant="soft"
-                  onClick={() => generateLink().then(() => setLinkCopied(true))}
-                  size="3"
-                >
+                <Button variant="soft" onClick={() => generateLink().then(setLinkCopied)} size="3">
                   <Flex direction="row" gap="2" align="center" className="flex-0 w-fit">
                     <Link1Icon />
                     <Text>{linkCopied ? 'Copied!' : 'Copy Share Link'}</Text>
@@ -168,15 +165,19 @@ export const SaveShareModal: React.FC<{
               <Button
                 variant="soft"
                 size="3"
-                onClick={() =>
-                  editableDocId && generateLink(editableDocId).then(() => setLinkCopied(true))
-                }
+                onClick={() => editableDocId && generateLink(editableDocId).then(setLinkCopied)}
               >
                 <Flex direction="row" gap="2" align="center" className="flex-0 w-fit">
                   <Link1Icon />
                   <Text>{linkCopied ? 'Copied!' : 'Copy Share Link'}</Text>
                 </Flex>
               </Button>
+              {/* The password field isn't shown here, so its error goes by the button. */}
+              {passwordError && (
+                <Text size="2" color="red" role="alert">
+                  {passwordError}
+                </Text>
+              )}
               {isSecretEditLink && (
                 <Text size="1" color="orange">
                   Share this link with care: anyone who has it can edit the map.

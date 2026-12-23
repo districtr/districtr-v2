@@ -246,7 +246,12 @@ export const ModeSwitcher: React.FC = () => {
     // Persist any pending edits first so the read-only view reflects the latest map.
     // Show the transition overlay up front so the auto-save is visible — LoadingOverlay
     // renders it as "Saving changes…" while the save runs, then the normal transition.
-    const needsSave = isOutdated && canEdit;
+    // Leaving from block view: heal its units first (the open one too) and save, even
+    // when nothing else changed, so the view never shows a unit left broken with all
+    // its blocks in one district.
+    const inBlockView = canEdit && useMapStore.getState().captiveIds.size > 0;
+    if (inBlockView) useMapStore.getState().exitBlockView();
+    const needsSave = (isOutdated || inBlockView) && canEdit;
     if (needsSave) {
       // Reset the destination's load flags first so the transition overlay isn't
       // immediately cleared (useViewTransition clears it once data is "ready"), then
@@ -254,7 +259,8 @@ export const ModeSwitcher: React.FC = () => {
       setLoadingState('publicSourceLoaded', false);
       setLoadingState('metricsLoaded', false);
       setViewTransition(mode);
-      await save();
+      // No "Map saved" toast when the heal was the only change.
+      await save(false, {silent: !isOutdated});
     }
     let target = targetFor(mode);
     if (!target && canEdit) {
@@ -264,9 +270,10 @@ export const ModeSwitcher: React.FC = () => {
       if (needsSave) setViewTransition(null);
       return;
     }
-    // Reset the destination's load flags and show the overlay, then navigate
-    // immediately so the overlay covers the real load and only clears once the
-    // destination view's data has loaded (see LoadingOverlay / useViewTransition).
+    // Reset the destination's load flags and start the transition, then navigate
+    // immediately so it spans the real load and only clears once the destination
+    // view's data has loaded (see LoadingOverlay / useViewTransition). Evaluate
+    // shows its overlay; Display opens directly behind an invisible click guard.
     setLoadingState('publicSourceLoaded', false);
     setLoadingState('metricsLoaded', false);
     setViewTransition(mode);

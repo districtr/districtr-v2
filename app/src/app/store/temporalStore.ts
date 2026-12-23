@@ -1,6 +1,6 @@
 import {useAssignmentsStore} from './assignmentsStore';
 import {useCoiAssignmentsStore} from './coiAssignmentsStore';
-import {useMapStore} from './mapStore';
+import {syncBlockViewAfterUndoRedo, useMapStore} from './mapStore';
 import {idb} from '../utils/idb/idb';
 
 // Convert zundo to a React hook
@@ -40,10 +40,12 @@ export const useTemporalStore = () => {
     pastStates,
     redo: () => {
       redo();
+      syncBlockViewAfterUndoRedo();
       syncIdbAfterUndoRedo();
     },
     undo: () => {
       undo();
+      syncBlockViewAfterUndoRedo();
       syncIdbAfterUndoRedo();
     },
   };
@@ -57,10 +59,12 @@ export const useCoiTemporalStore = () => {
     pastStates,
     redo: () => {
       redo();
+      syncBlockViewAfterUndoRedo();
       syncCoiIdbAfterUndoRedo();
     },
     undo: () => {
       undo();
+      syncBlockViewAfterUndoRedo();
       syncCoiIdbAfterUndoRedo();
     },
   };

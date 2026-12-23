@@ -12,6 +12,7 @@ import {QueryClientProvider} from '@tanstack/react-query';
 import {queryClient, reportQueryClient} from '@utils/api/queryClient';
 import {AppNotification} from '@components/AppNotification';
 import {MapTooltip} from '@components/Map/Tooltip/MapTooltip';
+import {ExportProgressPill} from '@components/Map/ExportProgressPill';
 import {Topbar} from '@/app/components/Topbar/Topbar';
 import {MobileToolbar} from '@/app/components/Toolbar/MobileToolbar';
 import {Flex} from '@radix-ui/themes';
@@ -31,6 +32,7 @@ import {MAP_MODES} from '@constants/map/mode';
 import {MAP_ROUTES} from '@constants/document/routes';
 import {DEMOGRAPHIC_MODES} from '@constants/map/demographicMode';
 import {BASEMAP_IDS} from '@constants/map/layerStyle';
+import {ViewLoadingPill} from '@components/Topbar/LoadingOverlay';
 
 interface MapPageProps {
   isEditing: boolean;
@@ -152,9 +154,11 @@ function ChildMapPage({isEditing, isEval, isReport, mapId}: MapPageProps) {
         <Flex direction="row" className="flex-1 min-h-0 relative">
           {isPublicPage ? <PublicMap /> : <MainMap />}
           {showDemographicMap && (isPublicPage ? <PublicDemographicMap /> : <DemographicMap />)}
+          <ViewLoadingPill />
           {/* Draft-status helper, top-right of the map. Hidden below lg (the
               mobile "View hints" modal serves it); the card sizes itself
               so the right anchor keeps the collapsed header in the corner. */}
+          <ExportProgressPill />
           <div className="absolute top-3 right-3 z-10 hidden lg:flex justify-end max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-y-auto rounded-[10px]">
             <DraftStatusHelper />
           </div>

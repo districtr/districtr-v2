@@ -9,15 +9,38 @@ import {ACCESS_STATES, type AccessState} from '@constants/document/state';
 interface SaveShareStore {
   password: string;
   setPassword: (password: string) => void;
-  generateLink: (editDocId?: string) => Promise<void>;
+  /** A refused password's message, shown by the field; typing clears it. */
+  passwordError: string;
+  /** Resolves true once a link is on the clipboard. */
+  generateLink: (editDocId?: string) => Promise<boolean>;
   updatePassword: (mapDocument: MapStore['mapDocument'], password: string) => Promise<void>;
   sharingMode: AccessState;
   setSharingMode: (sharingMode: AccessState) => void;
 }
 
+/** On a 409 the plan already holds a different password. Forget the refused
+ * one so Copy link stops re-sending it: from IndexedDB only if it was the saved
+ * one (a stale device), else put the field back to the saved password. Returns
+ * whether it handled the error, so callers skip the error toast. */
+const forgetRefusedPassword = async (
+  error: {status?: number; detail: string},
+  documentId: string,
+  refused: string
+) => {
+  if (error.status !== 409) return false;
+  const saved = (await idb.getDocument(documentId))?.password || '';
+  if (saved === refused) await idb.updatePassword(documentId, '');
+  useSaveShareStore.setState({
+    password: saved === refused ? '' : saved,
+    passwordError: error.detail,
+  });
+  return true;
+};
+
 export const useSaveShareStore = create<SaveShareStore>((set, get) => ({
   password: '',
-  setPassword: password => set({password}),
+  setPassword: password => set({password, passwordError: ''}),
+  passwordError: '',
   generateLink: async (editDocId?: string) => {
     const {password, sharingMode} = get();
     const {setNotification, mapDocument} = useMapStore.getState();
@@ -27,7 +50,7 @@ export const useSaveShareStore = create<SaveShareStore>((set, get) => ({
     const canEdit = mapDocument?.access === ACCESS_STATES.EDIT || !!editDocId;
 
     if (!canEdit) {
-      return;
+      return false;
     }
 
     if (!documentId || !mapDocument) {
@@ -36,17 +59,23 @@ export const useSaveShareStore = create<SaveShareStore>((set, get) => ({
         importance: 2,
         type: 'error',
       });
-      return;
+      return false;
     }
     const response = await patchSharePlan({
       document_id: documentId,
-      password: password ?? null,
+      // Only editable links carry a password.
+      password: sharingMode === ACCESS_STATES.EDIT ? password : null,
       access_type: sharingMode,
     });
     if (!response.ok) {
-      setNotification({message: response.error.detail, importance: 2, type: 'error'});
-      return;
+      if (!(await forgetRefusedPassword(response.error, documentId, password))) {
+        setNotification({message: response.error.detail, importance: 2, type: 'error'});
+      }
+      return false;
     }
+    set({passwordError: ''});
+    // The server now holds this password (a Copy link can set it without Save).
+    if (sharingMode === ACCESS_STATES.EDIT && password) idb.updatePassword(documentId, password);
     const {public_id: publicId} = response.response;
     const routePrefix = routeForType(mapDocument.map_type);
 
@@ -64,6 +93,7 @@ export const useSaveShareStore = create<SaveShareStore>((set, get) => ({
     }
 
     navigator.clipboard.writeText(shareableLink.toString());
+    return true;
   },
   updatePassword: async (mapDocument: MapStore['mapDocument'], password: string) => {
     if (!mapDocument?.document_id) {
@@ -76,9 +106,9 @@ export const useSaveShareStore = create<SaveShareStore>((set, get) => ({
       access_type: ACCESS_STATES.EDIT,
     });
     if (response.ok) {
-      set({password});
+      set({password, passwordError: ''});
       idb.updatePassword(mapDocument?.document_id, password);
-    } else {
+    } else if (!(await forgetRefusedPassword(response.error, mapDocument.document_id, password))) {
       setNotification({message: response.error.detail, importance: 2, type: 'error'});
     }
   },

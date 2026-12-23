@@ -1,13 +1,15 @@
 'use client';
 import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Box, Button, Flex, IconButton, Text, Tooltip} from '@radix-ui/themes';
+import {Box, Button, DropdownMenu, Flex, IconButton, Text, Tooltip} from '@radix-ui/themes';
 import {
   ChevronRightIcon,
+  DotsHorizontalIcon,
   EyeNoneIcon,
   EyeOpenIcon,
   LockClosedIcon,
   LockOpen2Icon,
   TableIcon,
+  ZoomInIcon,
 } from '@radix-ui/react-icons';
 import {useMapStore} from '@store/mapStore';
 import {useMapControlsStore} from '@store/mapControlsStore';
@@ -32,22 +34,31 @@ import {useFeatureFlag} from '@store/featureFlagStore';
 import {ContiguityCell, ContiguityNotes, useDistrictContiguity} from './DistrictContiguity';
 import {formatNumber, signedNumber, signedPercent} from '@utils/numbers';
 import {HelpTip, HELP_TIP_FAST_DELAY, HELP_TIP_HOVER_DELAY} from '@components/HelpTip/HelpTip';
+import {useContiguityOnScreen} from '@/app/hooks/useLiveContiguity';
 import {NUMBER_FORMATS} from '@constants/demography/format';
 import {ACCESS_STATES} from '@constants/document/state';
+import GeometryWorker from '@utils/GeometryWorker';
+import {zoomToBounds} from '@utils/map/fitBounds';
 
 const POP_COL_WIDTH = 76;
 const DEV_COL_WIDTH = 76;
-// Width of the rows' Super Draw icon cluster (focus, comment, lock), shared by
-// the header strip so its x-scale matches the bars'. The three ghost buttons
-// and their trailing space render about 69px wide.
-const ICONS_WIDTH = 72;
-// Extra space after the focus button, so it doesn't crowd the comment button.
+// Width of the rows' Super Draw status icons (comment, lock), shared by the
+// header strip so its x-scale matches the bars'.
+const ICONS_WIDTH = 45;
+// The focus mark's slot (its 23px button, trail and gap), ahead of the status
+// icons while any district is focused.
+const FOCUS_SLOT = 27;
+// Extra space after the focus mark, so it doesn't crowd the comment button.
 const FOCUS_TRAIL = 4;
+// The row's trailing "more actions" menu (zoom, focus).
+const MENU_COL_WIDTH = 24;
 // ZoneDescriptionPopover's trigger carries mr-2 (8px); the header's invisible
 // twin copies it so the lock-all sits over the rows' locks.
 const TWIN_TRAIL = 8;
 // Label column: as wide as the longest label, up to this many characters.
 const MAX_LABEL_CH = 8;
+// Tuning view's color swatch, in the bar's place ahead of the contiguity.
+const SWATCH_SIZE = 12;
 
 const ROW_SCROLL_THRESHOLD = 10;
 // Small plans default to showing every district; larger ones start with
@@ -162,6 +173,7 @@ export const DistrictMeters = () => {
   const focusFlag = useFeatureFlag('districtFocus');
   const labelsFlag = useFeatureFlag('districtLabels');
   const setChartOptions = useChartStore(state => state.setChartOptions);
+  useContiguityOnScreen('meters');
 
   // The tuning view turns population numbers on while it's open, then puts
   // back whatever the user had.
@@ -275,11 +287,16 @@ export const DistrictMeters = () => {
     </HelpTip>
   );
 
-  // Unfocused districts' focus buttons stay hidden until the row is hovered or
-  // focused (opacity, not visibility, so they remain focusable); rows carry the
-  // `group` class.
-  // Holds the focus button's place, so the icons stay aligned: in iconHeader,
-  // and in the rows while the districtFocus flag is off.
+  // Row controls split by kind. Status toggles a row shows at a glance (focus,
+  // comment, lock) sit right after the label; actions (zoom, focus) live in a
+  // trailing "more actions" menu, like a list row's overflow menu.
+  //
+  // The focus mark's column appears only while some district is focused (the
+  // focus line atop the table appears with it). Focused rows show the filled
+  // mark, which unfocuses on click; the rest show an outline mark on hover or
+  // keyboard focus, which focuses that row too. iconHeader holds the column's
+  // place with this twin.
+  const showFocusCol = focusedZones.length > 0;
   const focusTwin = (
     <IconButton
       variant="ghost"
@@ -291,9 +308,9 @@ export const DistrictMeters = () => {
       <FocusIcon />
     </IconButton>
   );
-  const focusButton = (zone: number) => {
+  const focusMark = (zone: number) => {
     const focused = focusedZones.includes(zone);
-    if (!focusFlag) return focusTwin;
+    if (!focused && !focusFlag) return focusTwin;
     return (
       <HelpTip tip="districtFocus" text={focused ? 'Remove this district from focus.' : undefined}>
         <IconButton
@@ -301,11 +318,15 @@ export const DistrictMeters = () => {
           variant="ghost"
           size="1"
           aria-pressed={focused}
-          aria-label={`Focus district ${getZoneLabel(zone)}`}
+          aria-label={
+            focused
+              ? `Remove district ${getZoneLabel(zone)} from focus`
+              : `Focus district ${getZoneLabel(zone)}`
+          }
           className={
             focused
               ? undefined
-              : 'opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100'
+              : 'opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100'
           }
           style={{marginRight: FOCUS_TRAIL}}
         >
@@ -315,8 +336,74 @@ export const DistrictMeters = () => {
     );
   };
 
-  // A row's Super Draw icons (focus, comment, lock), right after the label.
-  // Icons manage their own interactions; clicks don't re-select the row.
+  // Fits the map to the district as painted now, unsaved edits included: the
+  // geometry worker's unit centroids under the client-side assignments.
+  // zoomToBounds pads the fit (centroids understate the extent) and leaves
+  // block view first.
+  const cancelDistrictZoom = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelDistrictZoom.current?.(), []);
+  const zoomToDistrict = async (zone: number) => {
+    const extent = await GeometryWorker?.getZoneBounds(zone);
+    const {getMapRef, mapDocument} = useMapStore.getState();
+    const map = getMapRef();
+    if (!extent || !map) return;
+    cancelDistrictZoom.current?.();
+    cancelDistrictZoom.current = zoomToBounds(map, mapDocument, {
+      bounds: extent.bbox,
+      geoIds: extent.geoIds,
+    });
+  };
+  // The row's trailing menu. Its trigger is hidden until the row is hovered or
+  // holds keyboard focus (opacity, so it stays focusable), and while open;
+  // :focus-visible, so the focus Radix returns after a mouse pick doesn't pin
+  // it. The wrapper
+  // stops clicks, the portaled menu's included, from re-selecting the row.
+  const rowMenu = (zone: number) => {
+    const label = getZoneLabel(zone);
+    const focused = focusedZones.includes(zone);
+    return (
+      <Flex
+        align="center"
+        justify="end"
+        flexShrink="0"
+        style={{width: MENU_COL_WIDTH}}
+        onClick={e => e.stopPropagation()}
+      >
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <IconButton
+              variant="ghost"
+              size="1"
+              color="gray"
+              aria-label={`More actions for district ${label}`}
+              className="opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 data-[state=open]:opacity-100"
+            >
+              <DotsHorizontalIcon />
+            </IconButton>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content size="1" align="end">
+            <DropdownMenu.Item
+              disabled={!startedData.some(d => d.zone === zone)}
+              onSelect={() => zoomToDistrict(zone)}
+            >
+              <ZoomInIcon />
+              Zoom to district
+            </DropdownMenu.Item>
+            {focusFlag && (
+              <DropdownMenu.Item onSelect={() => toggleFocusedZone(zone)}>
+                <FocusIcon filled={!focused} />
+                {focused ? 'Remove from focus' : 'Focus district'}
+              </DropdownMenu.Item>
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      </Flex>
+    );
+  };
+
+  // A row's Super Draw status icons (focus mark, comment, lock), right after
+  // the label. Icons manage their own interactions; clicks don't re-select the
+  // row.
   const rowIcons = (zone: number) => {
     const locked = lockPaintedAreas.includes(zone);
     const label = getZoneLabel(zone);
@@ -325,10 +412,10 @@ export const DistrictMeters = () => {
         align="center"
         gap="1"
         flexShrink="0"
-        style={{width: ICONS_WIDTH}}
+        style={{width: ICONS_WIDTH + (showFocusCol ? FOCUS_SLOT : 0)}}
         onClick={e => e.stopPropagation()}
       >
-        {focusButton(zone)}
+        {showFocusCol && focusMark(zone)}
         <ZoneDescriptionPopover zone={zone} color={getZoneColor(zone)} />
         <Tooltip
           delayDuration={HELP_TIP_HOVER_DELAY}
@@ -352,12 +439,16 @@ export const DistrictMeters = () => {
     );
   };
 
-  // Header over rowIcons: invisible twins of the focus and comment buttons,
-  // then the lock-all, so it lands directly above the rows' locks (ghost-margin
-  // quirks included).
+  // Header over rowIcons: invisible twins of the focus mark (while shown) and
+  // the comment button, then the lock-all, so it lands directly above the
+  // rows' locks (ghost-margin quirks included).
   const iconHeader = (
-    <Flex align="center" gap="1" style={{width: ICONS_WIDTH, flexShrink: 0}}>
-      {focusTwin}
+    <Flex
+      align="center"
+      gap="1"
+      style={{width: ICONS_WIDTH + (showFocusCol ? FOCUS_SLOT : 0), flexShrink: 0}}
+    >
+      {showFocusCol && focusTwin}
       <IconButton
         variant="ghost"
         size="1"
@@ -384,6 +475,17 @@ export const DistrictMeters = () => {
   const allDigits = labels.every(label => /^\d+$/.test(label));
   const labelCh = allDigits ? labelChars : Math.ceil(labelChars * 1.25);
   const labelSizerRef = useRef<HTMLDivElement>(null);
+  // The header strip sticks just under the sidebar's own sticky strip (tabs or
+  // stacked-layout controls), whose height differs by layout.
+  // ponytail: measured once at mount; a layout switch remounts this panel.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [stickyTop, setStickyTop] = useState(0);
+  useLayoutEffect(() => {
+    const strip = rootRef.current
+      ?.closest('[data-testid="data-panels"]')
+      ?.querySelector<HTMLElement>('[data-sidebar-strip]');
+    setStickyTop(strip?.offsetHeight ?? 0);
+  }, []);
   const [labelPx, setLabelPx] = useState<number | null>(null);
   const labelsKey = allDigits ? '' : labels.join('\n');
   useLayoutEffect(() => {
@@ -422,26 +524,28 @@ export const DistrictMeters = () => {
       )}
       {superDraw && tuningFlag && (
         <Flex align="center" gap="1" style={{marginLeft: 'auto'}}>
-          {/* Same toggle-button treatment as Show on map. */}
-          <Button
-            size="1"
-            variant={tuningView ? 'solid' : 'surface'}
-            color="gray"
-            highContrast={tuningView}
-            onClick={() => setTuningView(!tuningView)}
-            aria-pressed={tuningView}
-          >
-            <TableIcon />
-            Tuning view
-          </Button>
-          <HelpTip tip="tuningView" openDelay={HELP_TIP_FAST_DELAY} />
+          {/* Same toggle-button treatment as Show on map; its help shows on
+              hovering the button, like the toolbar toggles'. */}
+          <HelpTip tip="tuningView" openDelay={HELP_TIP_HOVER_DELAY}>
+            <Button
+              size="1"
+              variant={tuningView ? 'solid' : 'surface'}
+              color="gray"
+              highContrast={tuningView}
+              onClick={() => setTuningView(!tuningView)}
+              aria-pressed={tuningView}
+            >
+              <TableIcon />
+              Tuning view
+            </Button>
+          </HelpTip>
         </Flex>
       )}
     </Flex>
   );
 
   return (
-    <Flex direction="column" gap="0" mt="2" style={{width: '100%'}}>
+    <Flex ref={rootRef} direction="column" gap="0" mt="2" style={{width: '100%'}}>
       {/* Above the empty state too: with every district erased, it's the way
           out of a focused-only filter the other tables still apply. */}
       {focusFilter.line}
@@ -455,17 +559,22 @@ export const DistrictMeters = () => {
               labeled where its line crosses the bars. It sits outside the
               rows' ScrollArea, so it has to reserve the same right-edge width
               the scrollbar takes or the columns and the ideal line drift out
-              from under their labels. */}
+              from under their labels. Sticky and opaque, so the labels stay
+              atop the bars while the sidebar scrolls them. */}
           <Flex
             gap="2"
             px="2"
             pb="1"
             align="end"
-            style={
-              rowsScroll
-                ? {paddingRight: `calc(var(--space-2) + ${SCROLL_RESERVED_WIDTH})`}
-                : undefined
-            }
+            style={{
+              position: 'sticky',
+              top: stickyTop,
+              zIndex: 1,
+              background: 'var(--color-panel-solid)',
+              ...(rowsScroll && {
+                paddingRight: `calc(var(--space-2) + ${SCROLL_RESERVED_WIDTH})`,
+              }),
+            }}
           >
             {/* labelColWidth is partly in ch, so the spacer takes the rows' size-2
                 font or it comes out wider than their label cells. */}
@@ -476,7 +585,23 @@ export const DistrictMeters = () => {
             {showRowIcons && iconHeader}
             {showCommentCol && <Box style={{width: COMMENT_COL_WIDTH, flexShrink: 0}} />}
             <Box flexGrow="1" style={{position: 'relative', alignSelf: 'stretch'}}>
-              {!!idealPopulation && tickFraction !== undefined && (
+              {/* Tuning view draws no ideal line; its column is contiguity,
+                  labeled over the verdicts, past the rows' swatch and gap. */}
+              {tuningView && (
+                <Text
+                  color="gray"
+                  style={{
+                    ...COL_LABEL_STYLE,
+                    position: 'absolute',
+                    left: `calc(${SWATCH_SIZE}px + var(--space-2))`,
+                    bottom: 0,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Contiguity
+                </Text>
+              )}
+              {!tuningView && !!idealPopulation && tickFraction !== undefined && (
                 /* The label itself is the help trigger — an extra info icon
                    would crowd the header strip. */
                 <HelpTip tip="idealPopulation" openDelay={HELP_TIP_FAST_DELAY}>
@@ -509,6 +634,7 @@ export const DistrictMeters = () => {
             >
               Deviation
             </Text>
+            {showRowIcons && <Box style={{width: MENU_COL_WIDTH, flexShrink: 0}} />}
           </Flex>
           <ConditionalScrollArea shouldUseScrollableRows={rowsScroll} maxHeight="60vh">
             <Flex direction="column" gap="0">
@@ -559,7 +685,8 @@ export const DistrictMeters = () => {
                         style={{...NUM_CELL_STYLE, maxWidth: labelColWidth}}
                       />
                     </Flex>
-                    {/* Focus, comment and per-district lock are Super Draw features. */}
+                    {/* Focus, comment, per-district lock and the row menu are
+                        Super Draw features. */}
                     {showRowIcons && rowIcons(d.zone)}
                     {showCommentCol && (
                       <Flex
@@ -585,8 +712,8 @@ export const DistrictMeters = () => {
                           aria-label={`Select district ${label}`}
                           className="shrink-0 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-8)]"
                           style={{
-                            width: 12,
-                            height: 12,
+                            width: SWATCH_SIZE,
+                            height: SWATCH_SIZE,
                             borderRadius: 3,
                             border: 'none',
                             padding: 0,
@@ -720,6 +847,7 @@ export const DistrictMeters = () => {
                           ideal restated as a negative; leave it blank. */}
                       {population > 0 && deviation !== undefined ? signedNumber(deviation) : '—'}
                     </Text>
+                    {showRowIcons && rowMenu(d.zone)}
                   </Flex>
                 );
               })}
