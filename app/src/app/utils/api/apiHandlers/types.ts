@@ -129,6 +129,8 @@ export interface DocumentObject extends StatusObject {
    * box used for the opening zoom); null = whole map. Set once at creation;
    * lives on the document table in the DB. */
   extent_filter?: ExtentFilter | null;
+  /** Display names of `extent_filter`'s areas, in the order of its ids. */
+  extent_filter_names?: string[] | null;
   color_scheme: string[] | null;
   map_type: MapType;
   comment: string | null;

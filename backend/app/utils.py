@@ -162,6 +162,26 @@ def extent_ids_without_units(
     return sorted(set(extent_ids) - found)
 
 
+def extent_filter_names(extent_filter: dict) -> list[str]:
+    """Display names of the areas in `extent_filter["ids"]`, in the same order.
+
+    Names come from the layer's own data, so a plan stores ids only: the
+    county names file for the county layer. An id whose name can't be read is
+    returned as is; opening a plan must not depend on the names file.
+    """
+    # Function-level: app.evaluation.context imports this module.
+    from app.evaluation.context import COUNTY_CONTEXT
+
+    names: list[str] = []
+    for area_id in extent_filter["ids"]:
+        try:
+            names.append(COUNTY_CONTEXT.county_name(area_id))
+        except Exception:
+            logger.warning("No name for extent_filter id %s", area_id)
+            names.append(area_id)
+    return names
+
+
 _county_extent_cache: dict[tuple[str, tuple[str, ...]], list[float] | None] = {}
 
 

@@ -8,6 +8,7 @@ import {
   planChambers,
   planKindFromSlug,
   planKindOfMap,
+  planPlaceName,
   planStateName,
   planStructureSentence,
   topToBottomPeople,
@@ -77,6 +78,23 @@ test('a county plan matches no chamber', () => {
   };
   expect(planChambers(countyPlan, coloradoMaps)).toEqual([]);
   expect(planChambers(countyPlan, undefined)).toEqual([]);
+});
+
+test('a plan with an extent filter is placed in its areas, inside the state', () => {
+  expect(planPlaceName('Colorado')).toBe('Colorado');
+  expect(planPlaceName('Colorado', [])).toBe('Colorado');
+  expect(planPlaceName('Colorado', ['Denver County'], 'county')).toBe('Denver County, Colorado');
+  expect(
+    planPlaceName('Colorado', ['Adams County', 'Arapahoe County', 'Denver County'], 'county')
+  ).toBe('Adams County, Arapahoe County and Denver County, Colorado');
+  const four = ['Adams County', 'Arapahoe County', 'Denver County', 'Douglas County'];
+  expect(planPlaceName('Colorado', four, 'county')).toBe('4 counties of Colorado');
+  expect(planPlaceName('Colorado', four, 'some_layer')).toBe('4 areas of Colorado');
+  expect(planPlaceName(null, ['Denver County'], 'county')).toBe('Denver County');
+  expect(planPlaceName(null)).toBeNull();
+  expect(planStructureSentence(4, planPlaceName('Colorado', ['Denver County'], 'county'), [])).toBe(
+    'This plan aims to draw 4 districts in Denver County, Colorado.'
+  );
 });
 
 test('the plan-type sentence names the state and the seats where known', () => {

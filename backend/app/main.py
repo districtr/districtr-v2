@@ -121,7 +121,9 @@ from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.sql.functions import coalesce
 from app.utils import (
     EXTENT_FILTER_CONDITION_SQL,
+    extent_county_of_path,
     extent_filter_bbox,
+    extent_filter_names,
     extent_ids_without_units,
     get_gerrydb_numeric_cols,
     update_or_select_district_stats,
@@ -816,6 +818,9 @@ def create_document(
 
     doc_dict = dict(doc._mapping)
     doc_dict["extent"] = extent
+    doc_dict["extent_filter_names"] = (
+        extent_filter_names(doc.extent_filter) if doc.extent_filter else None
+    )
     doc_dict["skipped_geo_ids"] = skipped_geo_ids
     doc_dict["zone_label_remapping"] = zone_label_remapping
     doc_dict["submission_id"] = draft_submission_id
@@ -867,6 +872,37 @@ def _reject_shatter_problems(
         )
 
 
+def _reject_units_outside_extent(
+    extent_filter: dict,
+    changed: list[str],
+    plan: dict[str, int | None],
+) -> None:
+    """422 if the save adds or changes a unit outside the plan's extent_filter.
+    Runs before anything is written. The editor selects only units inside the
+    extent, so a save from it passes."""
+    # Membership is read from the unit ID, which only the county layer allows.
+    # A layer whose areas are not encoded in unit IDs (a city) has to look
+    # membership up in extent data stored in the backend.
+    plan_counties = set(extent_filter["ids"])
+    outside = [
+        geo_id
+        for geo_id in changed
+        if geo_id in plan and extent_county_of_path(geo_id) not in plan_counties
+    ]
+    if outside:
+        shown = outside[:MAX_REPORTED_PROBLEMS]
+        more = len(outside) - len(shown)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Not saved: these units are outside this plan's counties ("
+                + "; ".join(shown)
+                + (f"; and {more} more" if more else "")
+                + "). Reload the map."
+            ),
+        )
+
+
 def _sync_update_assignments(
     data: AssignmentsCreate,
     session: Session,
@@ -875,14 +911,17 @@ def _sync_update_assignments(
     document_id = data.document_id
     assignments = data.assignments
     last_updated_at = data.last_updated_at
-    actual_map_type = session.exec(
-        select(Document.map_type).where(Document.document_id == document_id)
+    document_row = session.exec(
+        select(Document.map_type, Document.extent_filter).where(
+            Document.document_id == document_id
+        )
     ).one_or_none()
-    if actual_map_type is None:
+    if document_row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Document not found: {document_id}",
         )
+    actual_map_type, extent_filter = document_row
     requested_map_type = data.map_type or actual_map_type
     requested_is_community = requested_map_type == "community"
     actual_is_community = actual_map_type == "community"
@@ -1022,6 +1061,8 @@ def _sync_update_assignments(
         changed, dirty_zones = diff_district_assignments(session, document_id, plan)
         mutated = bool(changed)
         if changed:
+            if extent_filter:
+                _reject_units_outside_extent(extent_filter, changed, plan)
             if shatter_graph is not None:
                 _reject_shatter_problems(shatter_graph, changed, plan)
             write_district_assignments(session, document_id, plan)
@@ -1383,7 +1424,8 @@ async def update_assignments(
         HTTPException: 409 if document was updated by another client and overwrite=False
         HTTPException: 422 if the decoded body fails AssignmentsCreate validation, or
             (district maps) the save breaks the shattered-parent contract in the
-            parents it touches or names a geo_id the map doesn't have
+            parents it touches, names a geo_id the map doesn't have, or adds or
+            changes a unit outside the plan's extent_filter
     """
     body_bytes = await request.body()
     try:

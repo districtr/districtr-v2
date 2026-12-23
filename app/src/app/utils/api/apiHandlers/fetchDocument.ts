@@ -195,6 +195,7 @@ export const fetchDocument = async (
         overlays: remoteMetadata.response.overlays,
         statefps: remoteMetadata.response.statefps,
         extent_filter: remoteMetadata.response.extent_filter,
+        extent_filter_names: remoteMetadata.response.extent_filter_names,
       },
       assignments: idbDocument.assignments,
       hasLocalEdits: !clientHasNoEdits,

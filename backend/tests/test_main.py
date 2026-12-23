@@ -2982,6 +2982,33 @@ def test_extent_filter_dedupes(
     }
 
 
+def test_extent_filter_names_come_with_the_plan(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, monkeypatch
+):
+    """The create and GET responses name the plan's areas in the order of its
+    ids; an id without a name stands in for itself."""
+    from app.evaluation.context import COUNTY_CONTEXT
+
+    monkeypatch.setattr(COUNTY_CONTEXT, "_name_cache", {"20209": "Wyandotte County"})
+    created = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
+            "extent_filter": {"layer": "county", "ids": ["20209", "20097"]},
+        },
+    )
+    assert created.status_code == 201, created.json()
+    assert created.json()["extent_filter_names"] == ["20097", "Wyandotte County"]
+    doc = client.get(f"/api/document/{created.json()['document_id']}").json()
+    assert doc["extent_filter_names"] == ["20097", "Wyandotte County"]
+
+    whole = client.post(
+        "/api/create_document",
+        json={"districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
+    )
+    assert whole.json()["extent_filter_names"] is None
+
+
 def test_get_counties(client, monkeypatch):
     from app.evaluation.context import COUNTY_CONTEXT
 
@@ -3147,3 +3174,38 @@ def test_extent_filter_upload_skips_units_outside_the_counties(
         _block_geoid(1, 1): None,
         _vtd_geoid(0, 1): 1,
     }
+
+
+def test_extent_filter_save_refuses_units_outside_the_counties(
+    client, grid_shatterable_districtr_map, mock_grid_graph_file, monkeypatch
+):
+    """A save into a county plan is refused when it adds a unit outside the
+    plan's counties, and nothing is written. Grid counties as in the upload
+    test above."""
+    import app.main as main_module
+    import app.utils as utils_module
+    from tests.conftest import _vtd_geoid
+
+    # The grid layers carry no geometry, so the plan's zoom box is stubbed.
+    monkeypatch.setattr(main_module, "extent_filter_bbox", lambda *_: None)
+    monkeypatch.setattr(utils_module, "extent_filter_bbox", lambda *_: None)
+
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": "grid_shatterable",
+            "extent_filter": {"layer": "county", "ids": ["00000"]},
+        },
+    )
+    assert response.status_code == 201, response.json()
+    document_id = response.json()["document_id"]
+    inside, outside = _vtd_geoid(0, 1), _vtd_geoid(0, 2)
+
+    response = _put(client, document_id, assignments=[[inside, 1], [outside, 2]])
+    assert response.status_code == 422
+    assert outside in response.json()["detail"]
+    assert inside not in response.json()["detail"]
+    assert client.get(f"/api/get_assignments/{document_id}").json() == []
+
+    response = _put(client, document_id, assignments=[[inside, 1]])
+    assert response.status_code == 200, response.json()

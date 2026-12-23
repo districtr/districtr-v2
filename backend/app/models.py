@@ -374,7 +374,7 @@ class Document(TimeStampMixin, SQLModel, table=True):
     # the whole map. Set once at creation; a copy keeps its source's, and
     # district plans alone carry one. Scopes the plan's universe: stats
     # totals, /unassigned, evaluation unit counts and county splits, the zoom,
-    # the thumbnail, block-assignment uploads, and on the client
+    # the thumbnail, block-assignment uploads, saves, and on the client
     # tiles/demography/brush.
     extent_filter: dict | None = Field(sa_column=Column(JSONB, nullable=True))
     community_metadata_list: list[CommunityMetadata] | None = Field(
@@ -507,6 +507,8 @@ class DocumentPublic(BaseModel):
     extent: list[float] | None = None
     map_metadata: DocumentMetadata | None
     extent_filter: ExtentFilter | None = None
+    # Display names of extent_filter's areas, in the order of its ids.
+    extent_filter_names: list[str] | None = None
     access: DocumentShareStatus = DocumentShareStatus.edit
     # True when an edit password is set, so read-only viewers can be offered an
     # "unlock to edit" affordance. The hash itself is never exposed.

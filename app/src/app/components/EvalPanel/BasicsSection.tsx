@@ -17,6 +17,7 @@ import {
   formatTopToBottom,
   idealSizeExpression,
   planChambers,
+  planPlaceName,
   planStateName,
   planStructureSentence,
 } from './planBasics';
@@ -44,7 +45,15 @@ export const BasicsSection: React.FC<BasicsSectionProps> = ({evaluation}) => {
   const matchedChambers = planChambers(mapDocument ?? {}, stateMaps);
   const structureSentence =
     planDistricts !== null && planDistricts > 0
-      ? planStructureSentence(planDistricts, planStateName(mapDocument?.statefps), matchedChambers)
+      ? planStructureSentence(
+          planDistricts,
+          planPlaceName(
+            planStateName(mapDocument?.statefps),
+            mapDocument?.extent_filter_names,
+            mapDocument?.extent_filter?.layer
+          ),
+          matchedChambers
+        )
       : null;
 
   const {assigned_units, unassigned_population, population_deviation, contiguous} = evaluation;
