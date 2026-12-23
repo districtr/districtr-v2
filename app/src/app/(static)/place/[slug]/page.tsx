@@ -46,7 +46,9 @@ export default async function Page({params}: {params: Promise<{slug: string}>}) 
   const placeStates = new Set(availableMaps?.flatMap(m => m.statefps ?? []));
   const placeState = placeStates.size === 1 ? [...placeStates][0] : null;
   const countyPlanMap =
-    cmsData.content.show_county_plans && placeState && customMaps?.ok ? customMapForState(placeState, customMaps.response) : null;
+    cmsData.content.show_county_plans && placeState && customMaps?.ok
+      ? customMapForState(placeState, customMaps.response)
+      : null;
 
   return (
     <Flex direction="column" width="100%" pt="4">
