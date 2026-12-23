@@ -71,6 +71,27 @@ export const chambersWithSeatCount = (
   return (Object.keys(CHAMBER_SEATS) as Chamber[]).filter(chamber => matched.has(chamber));
 };
 
+/** A plan as the chamber match reads it. */
+export interface ChamberPlan {
+  districtr_map_slug?: string | null;
+  num_districts?: number | null;
+  statefps?: string[] | null;
+  extent_filter?: {ids: string[]} | null;
+}
+
+/**
+ * The chambers whose seat count the plan matches; without the state's map list, the
+ * chamber the plan's own map is drawn for. A county plan (one with an extent filter)
+ * covers part of its state, so it matches no chamber.
+ */
+export const planChambers = (plan: ChamberPlan, stateMaps: ChamberMap[] | undefined): Chamber[] => {
+  const numDistricts = plan.num_districts ?? null;
+  if (numDistricts === null || plan.extent_filter?.ids.length) return [];
+  if (stateMaps) return chambersWithSeatCount(numDistricts, plan.statefps, stateMaps);
+  const ownKind = planKindFromSlug(plan.districtr_map_slug);
+  return ownKind === 'other' ? [] : [ownKind];
+};
+
 /** The state's name when the plan lies in exactly one known state, else null. */
 export const planStateName = (statefps: string[] | null | undefined): string | null =>
   statefps?.length === 1 ? (FIPS_TO_NAME[statefps[0]] ?? null) : null;

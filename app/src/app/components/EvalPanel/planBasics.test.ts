@@ -5,6 +5,7 @@ import {
   formatSignedPeople,
   formatTopToBottom,
   idealSizeExpression,
+  planChambers,
   planKindFromSlug,
   planKindOfMap,
   planStateName,
@@ -56,6 +57,26 @@ test('a plan matches the chambers of its state with the same number of seats', (
   expect(chambersWithSeatCount(8, undefined, coloradoMaps)).toEqual([]);
   const sameCount = [...coloradoMaps, {...coloradoMaps[2], num_districts: 8}];
   expect(chambersWithSeatCount(8, ['08'], sameCount)).toEqual(['congressional', 'state_senate']);
+});
+
+test("a plan's chambers come from the state's maps, else from its own map", () => {
+  const plan = {districtr_map_slug: 'co_custom_districts_v2', num_districts: 8, statefps: ['08']};
+  expect(planChambers(plan, coloradoMaps)).toEqual(['congressional']);
+  expect(planChambers(plan, undefined)).toEqual([]);
+  const congressional = {...plan, districtr_map_slug: 'co_congressional_districts_v2'};
+  expect(planChambers(congressional, undefined)).toEqual(['congressional']);
+  expect(planChambers({...plan, num_districts: null}, coloradoMaps)).toEqual([]);
+});
+
+test('a county plan matches no chamber', () => {
+  const countyPlan = {
+    districtr_map_slug: 'co_congressional_districts_v2',
+    num_districts: 8,
+    statefps: ['08'],
+    extent_filter: {ids: ['08031']},
+  };
+  expect(planChambers(countyPlan, coloradoMaps)).toEqual([]);
+  expect(planChambers(countyPlan, undefined)).toEqual([]);
 });
 
 test('the plan-type sentence names the state and the seats where known', () => {
