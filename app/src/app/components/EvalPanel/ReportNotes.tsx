@@ -12,6 +12,7 @@ const REPORT_NOTES = [
   'population',
   'electionResults',
   'freedomToVoteTest',
+  'freedomToVoteThreshold',
   'efficiencyGap',
 ] as const;
 export type ReportNoteKey = (typeof REPORT_NOTES)[number];

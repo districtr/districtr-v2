@@ -336,6 +336,9 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
   // like the Proportionality table. The difference and the "R tilt"/"D tilt" verdict
   // name whichever party is favored under either point of view.
   const povShare = (demShare: number) => (pov === 'dem' ? demShare : 1 - demShare);
+  // One seat's share exceeds the selected percentage, so one seat is the threshold.
+  const ftvOneSeatBinds =
+    numDistricts !== null && 1 / numDistricts > Number(ftvThresholdPercent) / 100 + FLOAT_TOLERANCE;
   const ftvDiffCutoff =
     ftvMeasure === 'simplified_efficiency_gap' ? METRIC_CUTOFF.efficiency_gap : METRIC_CUTOFF.disp;
 
@@ -515,14 +518,31 @@ export const PartisanSection: React.FC<PartisanSectionProps> = ({evaluation}) =>
                 fails the test must be defended in court by giving the plan&apos;s justification in
                 the context of what was possible.
               </Text>
-              {/* The report has no selectors, so it names the selection in words. */}
-              {isReport && (
+              {/* The report has no selectors, so it names the target and the threshold in
+                  force; a note says how the threshold follows from the selection. */}
+              {isReport && numDistricts !== null && (
                 <Text size="2" mb="2" as="p">
                   This report uses the{' '}
                   <strong>{FTV_MEASURE_LABELS[ftvMeasure].toLowerCase()}</strong> target and a
-                  threshold of <strong>{ftvThresholdPercent}%</strong> or one seat
-                  {numDistricts !== null && <> ({formatFtvThreshold(1 / numDistricts)})</>},
-                  whichever is larger.
+                  threshold of{' '}
+                  <strong>
+                    {ftvOneSeatBinds
+                      ? `one seat (${formatFtvThreshold(ftvOutcome.threshold)})`
+                      : formatFtvThreshold(ftvOutcome.threshold)}
+                  </strong>
+                  <ReportNoteRef
+                    note="freedomToVoteThreshold"
+                    title="Freedom-To-Vote threshold"
+                    text={
+                      `The threshold is the larger of the selected ${ftvThresholdPercent}% of ` +
+                      `the seats and one seat. This plan has ${numDistricts} districts, so ` +
+                      (ftvOneSeatBinds
+                        ? `one seat (${formatFtvThreshold(1 / numDistricts)}) is the larger.`
+                        : `${ftvThresholdPercent}% is the larger; one seat is ` +
+                          `${formatFtvThreshold(1 / numDistricts)}.`)
+                    }
+                  />
+                  .
                 </Text>
               )}
               <EvalTableTitle reportOnly>
