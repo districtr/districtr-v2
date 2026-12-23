@@ -3102,3 +3102,42 @@ def test_extent_filter_rejects_counties_without_units(
         # Without statefps, a county of another state fails the same check.
         assert create(["40001"]).status_code == 422
     assert create(["20209"]).status_code == 201
+
+
+def test_extent_filter_upload_skips_units_outside_the_counties(
+    client, grid_shatterable_districtr_map, mock_grid_graph_file
+):
+    """An upload into a county plan stores only the plan's units and reports
+    the rest in skipped_geo_ids. A partial precinct inside the county still
+    gets its unlisted blocks filled with a NULL zone.
+
+    Grid counties: VTDs (0,0) and (0,1) lie in county 00000, VTD (0,2) and the
+    blocks in rows 0-1, cols 4-7 in county 00001."""
+    from tests.conftest import _block_geoid, _vtd_geoid
+
+    outside = [_vtd_geoid(0, 2), _block_geoid(0, 4)]
+    response = client.post(
+        "/api/create_document",
+        json={
+            "districtr_map_slug": "grid_shatterable",
+            "extent_filter": {"layer": "county", "ids": ["00000"]},
+            "assignments": [
+                [_block_geoid(0, 0), "1"],
+                [_vtd_geoid(0, 1), "1"],
+                [outside[0], "2"],
+                [outside[1], "2"],
+            ],
+        },
+    )
+    data = response.json()
+    assert response.status_code == 201, data
+    assert data["skipped_geo_ids"] == outside
+
+    rows = client.get(f"/api/get_assignments/{data['document_id']}").json()
+    assert {r["geo_id"]: r["zone"] for r in rows} == {
+        _block_geoid(0, 0): 1,
+        _block_geoid(0, 1): None,
+        _block_geoid(1, 0): None,
+        _block_geoid(1, 1): None,
+        _vtd_geoid(0, 1): 1,
+    }

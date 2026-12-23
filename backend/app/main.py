@@ -660,6 +660,7 @@ def create_document(
                 assignments=data.assignments,
                 districtr_map_slug=data.districtr_map_slug,
                 session=session,
+                extent_ids=extent_filter["ids"] if extent_filter else None,
             )
             total_assignments = insert_result.inserted
             skipped_geo_ids = insert_result.skipped_geo_ids
