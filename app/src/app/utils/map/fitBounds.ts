@@ -1,6 +1,7 @@
 import type {LngLatBoundsLike, Map as MapLibreMap, PaddingOptions} from 'maplibre-gl';
 import {BLOCK_SOURCE_ID} from '@/app/constants/map/layerIds';
 import type {DocumentObject} from '@/app/utils/api/apiHandlers/types';
+import {useMapStore} from '@/app/store/mapStore';
 
 /**
  * Clamp fitBounds padding to a fraction of each canvas dimension (default a
@@ -25,6 +26,37 @@ export const getFitBoundsPadding = (
   return {top: vertical, bottom: vertical, left: horizontal, right: horizontal};
 };
 
+/** [west, south, east, north] */
+export type Bbox = [number, number, number, number];
+
+/** The bbox grown on each side by `fraction` of its width and height. */
+export const padBbox = ([west, south, east, north]: Bbox, fraction: number): Bbox => {
+  const padX = (east - west) * fraction;
+  const padY = (north - south) * fraction;
+  return [west - padX, south - padY, east + padX, north + padY];
+};
+
+/**
+ * The union of `current` and `seen`, or null when `seen` already lies inside
+ * `current`, so callers can skip an update that would change nothing.
+ */
+export const widenBbox = (current: Bbox, seen: Bbox): Bbox | null => {
+  if (
+    seen[0] >= current[0] &&
+    seen[1] >= current[1] &&
+    seen[2] <= current[2] &&
+    seen[3] <= current[3]
+  ) {
+    return null;
+  }
+  return [
+    Math.min(current[0], seen[0]),
+    Math.min(current[1], seen[1]),
+    Math.max(current[2], seen[2]),
+    Math.max(current[3], seen[3]),
+  ];
+};
+
 /**
  * Union bbox of the geometries' rendered tile pieces, or null if none are in
  * the loaded tiles (a feature can be split across tiles).
@@ -33,7 +65,7 @@ export const queryRenderedGeoIdBounds = (
   map: MapLibreMap | null | undefined,
   mapDocument: DocumentObject | null | undefined,
   geoIds: string[]
-): LngLatBoundsLike | null => {
+): Bbox | null => {
   if (!map) return null;
   const sourceLayers = [mapDocument?.parent_layer, mapDocument?.child_layer].filter(
     (l): l is string => !!l
@@ -60,10 +92,7 @@ export const queryRenderedGeoIdBounds = (
   };
   pieces.forEach(p => 'coordinates' in p.geometry && eat(p.geometry.coordinates));
   if (minX > maxX) return null;
-  return [
-    [minX, minY],
-    [maxX, maxY],
-  ];
+  return [minX, minY, maxX, maxY];
 };
 
 /** Minimum hold at the general-area snap before the fly-in, so the orienting
@@ -93,6 +122,7 @@ const finalFitOptions = (map: MapLibreMap, bounds: LngLatBoundsLike, singleUnit:
  * is idle and a short dwell has passed, flies in. With `geoIds`, the fly targets
  * the union bbox of their rendered pieces: `bounds` may be centroid-derived, so
  * it understates the true extent and collapses to a point for a single unit.
+ * Leaves block view first, since the jump moves away from the broken unit.
  * Returns a cancel function; call it before starting another zoom (or on
  * unmount) so a stale idle handler can't yank the camera later.
  */
@@ -101,6 +131,8 @@ export const zoomToBounds = (
   mapDocument: DocumentObject | null | undefined,
   {bounds, geoIds, padding}: {bounds: LngLatBoundsLike; geoIds?: string[]; padding?: number}
 ): (() => void) => {
+  const mapStore = useMapStore.getState();
+  if (mapStore.captiveIds.size) mapStore.exitBlockView();
   const isSingleUnit = geoIds?.length === 1;
   // A single unit's `bounds` is centroid-derived — a zero-size point — so
   // cameraForBounds returns ~max zoom no matter the padding; padding can't

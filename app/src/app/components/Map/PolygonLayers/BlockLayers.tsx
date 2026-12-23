@@ -2,8 +2,15 @@
 import type React from 'react';
 import type {FilterSpecification} from 'maplibre-gl';
 import {Layer} from 'react-map-gl/maplibre';
-import {BLOCK_SOURCE_ID, CANONICAL_LAYER_IDS, BlockScope} from '@constants/map/layerIds';
+import {
+  BLOCK_SOURCE_ID,
+  CANONICAL_LAYER_IDS,
+  MAP_LAYER_ANCHOR_IDS,
+  BlockScope,
+} from '@constants/map/layerIds';
 import {useMapControlsStore} from '@/app/store/mapControlsStore';
+import {useMapStore} from '@/app/store/mapStore';
+import {BLOCK_VIEW_MASK_OPACITY, HIGHLIGHT_MASK_COLOR} from '@constants/map/layerStyle';
 import GeometryOutlineLayer from './GeometryOutlineLayer';
 import {HoverLayerGroup} from './HoverLayerGroup';
 import {GeometryBackgroundLayer} from './GeometryBackgroundLayer';
@@ -13,6 +20,29 @@ import {
   DEFAULT_BLOCK_LAYER_ORDER,
 } from '@constants/map/layerRenderConfig';
 import {ZoneLayerGroup} from './ZoneLayers/ZoneLayerGroup';
+
+/**
+ * In block view, a white wash over every unit but the open one, so it is clear which
+ * unit is open. Sits over the district colours and outlines, under the hover and
+ * focus highlights. Rendered with the parent layer.
+ */
+export const BlockViewMask: React.FC<{sourceLayerId?: string}> = ({sourceLayerId}) => {
+  const openParentId = useMapStore(state =>
+    state.captiveIds.size ? state.focusFeatures[0]?.id?.toString() : undefined
+  );
+  if (!openParentId) return null;
+  return (
+    <Layer
+      id="block-view-mask"
+      type="fill"
+      source={BLOCK_SOURCE_ID}
+      source-layer={sourceLayerId}
+      filter={['!=', ['get', 'path'], openParentId]}
+      beforeId={MAP_LAYER_ANCHOR_IDS.assignments}
+      paint={{'fill-color': HIGHLIGHT_MASK_COLOR, 'fill-opacity': BLOCK_VIEW_MASK_OPACITY}}
+    />
+  );
+};
 
 export const BlockLayers: React.FC<{
   scope: BlockScope;
@@ -85,6 +115,7 @@ export const BlockLayers: React.FC<{
         beforeId={DEFAULT_BLOCK_LAYER_ORDER.outlineBeforeId}
         style={{lineWidth}}
       />
+      {scope === 'PARENT' && <BlockViewMask sourceLayerId={sourceLayerId} />}
     </>
   );
 };

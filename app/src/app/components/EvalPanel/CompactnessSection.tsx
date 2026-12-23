@@ -28,19 +28,17 @@ const scoreStats = (scores: Record<string, number> | null | undefined): ScoreSta
   };
 };
 
-/** One score's row of the plan-wide table: its mean, minimum and maximum over the districts. */
+/** One score's row of the plan-wide table: its mean over the districts. */
 const ScoreStatsRow: React.FC<{name: string; stats: ScoreStats | null}> = ({name, stats}) => (
   <Table.Row>
     <Table.Cell justify="center">
-      <Text size="2">{name}</Text>
+      <Text size="2">Mean {name}</Text>
     </Table.Cell>
-    {(['mean', 'min', 'max'] as const).map(stat => (
-      <Table.Cell key={stat} justify="center">
-        <Text size="2">
-          {stat} <strong>{stats ? stats[stat].toFixed(3) : '—'}</strong>
-        </Text>
-      </Table.Cell>
-    ))}
+    <Table.Cell justify="center">
+      <Text size="2" weight="bold">
+        {stats ? stats.mean.toFixed(3) : '—'}
+      </Text>
+    </Table.Cell>
   </Table.Row>
 );
 
@@ -76,8 +74,6 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
                       {cut_edges ? cut_edges.cut_count.toLocaleString() : '—'}
                     </Text>
                   </Table.Cell>
-                  <Table.Cell />
-                  <Table.Cell />
                 </Table.Row>
                 <ScoreStatsRow name="Polsby-Popper" stats={ppStats} />
                 <ScoreStatsRow name="Reock" stats={reockStats} />
@@ -118,6 +114,26 @@ export const CompactnessSection: React.FC<CompactnessSectionProps> = ({evaluatio
             projection.
           </Text>
           <CompactnessExemplars />
+          {(ppStats || reockStats) && (
+            <Text size="2" as="p" mb="3">
+              In your plan,{' '}
+              {ppStats && (
+                <>
+                  Polsby-Popper scores range from <strong>{ppStats.min.toFixed(3)}</strong> to{' '}
+                  <strong>{ppStats.max.toFixed(3)}</strong>, with a mean of{' '}
+                  <strong>{ppStats.mean.toFixed(3)}</strong>
+                  {reockStats ? '; ' : '.'}
+                </>
+              )}
+              {reockStats && (
+                <>
+                  Reock scores range from <strong>{reockStats.min.toFixed(3)}</strong> to{' '}
+                  <strong>{reockStats.max.toFixed(3)}</strong>, with a mean of{' '}
+                  <strong>{reockStats.mean.toFixed(3)}</strong>.
+                </>
+              )}
+            </Text>
+          )}
 
           {/* Per-district detail */}
           {polsby_popper && (

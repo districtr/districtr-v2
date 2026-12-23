@@ -5,8 +5,11 @@ import {demographyService} from '../demography/demographyService';
 import {useMapStore} from '@store/mapStore';
 import {useMapControlsStore} from '@store/mapControlsStore';
 import {useOverlayStore} from '@store/overlayStore';
+import {useAssignmentsStore} from '@store/assignmentsStore';
+import {useToolbarStore} from '@store/toolbarStore';
 import {ACTIVE_TOOLS} from '@constants/map/tools';
 import {MAP_MODES} from '@constants/map/mode';
+import {COUNTY_SOURCE_ID} from '@constants/map/layerIds';
 
 // The brush is always over county 17031.
 const map = {
@@ -25,6 +28,8 @@ beforeEach(() => {
     mapOptions: {...state.mapOptions, disallowPaintOver: false, lockPaintedAreas: []},
   }));
   useOverlayStore.setState({paintConstraint: null});
+  useToolbarStore.setState({superDraw: false});
+  useAssignmentsStore.setState({zoneAssignments: new Map()});
 });
 
 afterEach(() => {
@@ -54,5 +59,81 @@ describe('getFeaturesIntersectingCounties', () => {
       rows('170310001001000', '170430001001000', 'vtd:17031000001')
     );
     expect(brush()?.map(f => f.id)).toEqual(['170310001001000', 'vtd:17031000001']);
+  });
+
+  describe('under a paint mask', () => {
+    const units = () =>
+      getFeaturesIntersectingCounties(map, {point: {x: 0, y: 0}} as any, 1)?.map(f => f.id);
+    const mask = (overlayId: string, featureId: string, unitIds?: Set<string>) =>
+      useOverlayStore.setState({paintConstraint: {overlayId, featureId, features: [], unitIds}});
+
+    beforeEach(() => {
+      spyOn(demographyService, 'getFiltered').mockImplementation(fips =>
+        rows(`${fips}-in`, `${fips}-out`)
+      );
+    });
+
+    test('paints only the units resolved inside an overlay mask', () => {
+      mask('cities', 'chicago', new Set(['17031-in']));
+      expect(units()).toEqual(['17031-in']);
+    });
+
+    test('paints nothing until the mask has resolved', () => {
+      mask('cities', 'chicago');
+      expect(units()).toEqual([]);
+    });
+
+    test('a county mask paints only that county', () => {
+      mask(COUNTY_SOURCE_ID, '17031');
+      expect(units()).toEqual(['17031-in', '17031-out']);
+      mask(COUNTY_SOURCE_ID, '17043');
+      expect(units()).toEqual([]);
+    });
+  });
+
+  // #872: each click filters against the locks and assignments as they are now.
+  describe('a second click in the same county', () => {
+    const ids = () => brush()?.map(f => f.id);
+    const setZone = (zone: number, lock: number[] = []) =>
+      useMapControlsStore.setState(state => ({
+        selectedZone: zone,
+        mapOptions: {...state.mapOptions, lockPaintedAreas: lock},
+      }));
+
+    beforeEach(() => {
+      spyOn(demographyService, 'getFiltered').mockImplementation(() => rows('a', 'b'));
+      useToolbarStore.setState({superDraw: true});
+      useMapControlsStore.setState({activeTool: ACTIVE_TOOLS.BRUSH});
+    });
+
+    test('skips a district locked since the first', () => {
+      useAssignmentsStore.setState({zoneAssignments: new Map([['b', 2]])});
+      setZone(1);
+      expect(ids()).toEqual(['a', 'b']);
+      setZone(1, [2]);
+      expect(ids()).toEqual(['a']);
+    });
+
+    test('skips units the first painted, with Disallow paint over on', () => {
+      useMapControlsStore.setState(state => ({
+        mapOptions: {...state.mapOptions, disallowPaintOver: true},
+      }));
+      expect(ids()).toEqual(['a', 'b']);
+      useAssignmentsStore.setState({
+        zoneAssignments: new Map([
+          ['a', 1],
+          ['b', 1],
+        ]),
+      });
+      setZone(2);
+      expect(ids()).toEqual([]);
+    });
+
+    test('paints once the selected district is no longer locked', () => {
+      setZone(1, [1]);
+      expect(ids()).toEqual([]);
+      setZone(2, [1]);
+      expect(ids()).toEqual(['a', 'b']);
+    });
   });
 });

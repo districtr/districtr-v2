@@ -309,9 +309,9 @@ export const DraftStatusHelper: React.FC<{onNavigate?: () => void; collapsible?:
     startGuide(['tab:stats', 'section:stats-validity', `validation:${tab}`]);
   };
 
-  /** Guide to a tool-controls checkbox. Those disable themselves while no
-   * painting tool is armed, so the guide starts at the brush button unless a
-   * paint-capable tool is already active. */
+  /** Guide to a tool-controls checkbox. The guide starts at the brush button
+   * unless a paint-capable tool is already active: these settings only show
+   * their effect under the brush, and Inspector doesn't mount them at all. */
   const guideToBrushControl = (target: string) => {
     const {activeTool} = useMapControlsStore.getState();
     const paintCapable = activeTool === ACTIVE_TOOLS.BRUSH || activeTool === ACTIVE_TOOLS.ERASER;

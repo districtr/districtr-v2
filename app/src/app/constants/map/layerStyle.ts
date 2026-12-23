@@ -20,6 +20,9 @@ export const HIGHLIGHT_LINE_WIDTH = 3.5;
 export const HIGHLIGHT_MASK_COLOR = '#FFFFFF';
 export const HIGHLIGHT_MASK_OPACITY = 0.85;
 export const HIGHLIGHT_DIMMED_LABEL_OPACITY = 0.25;
+// Block view fades everything outside the open unit with the same white, lighter, so
+// the open unit stands out while the neighbours stay readable.
+export const BLOCK_VIEW_MASK_OPACITY = 0.45;
 
 export const COMMUNITY_ASSIGNMENT_STYLE = (colorScheme: string[]) => {
   const colorStyleBaseline: any[] = ['case'];
