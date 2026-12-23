@@ -371,8 +371,10 @@ class Document(TimeStampMixin, SQLModel, table=True):
     # {"layer": "county", "ids": ["47037", ...]}; "county" is the only layer.
     # A unit belongs when the first five characters of its ID, after any
     # "vtd:" prefix, are in `ids` (see EXTENT_FILTER_CONDITION_SQL). None means
-    # the whole map. Set once at creation. Scopes the plan's universe: stats
-    # totals, /unassigned, evaluation unit counts, the zoom, and on the client
+    # the whole map. Set once at creation; a copy keeps its source's, and
+    # district plans alone carry one. Scopes the plan's universe: stats
+    # totals, /unassigned, evaluation unit counts and county splits, the zoom,
+    # the thumbnail, block-assignment uploads, and on the client
     # tiles/demography/brush.
     extent_filter: dict | None = Field(sa_column=Column(JSONB, nullable=True))
     community_metadata_list: list[CommunityMetadata] | None = Field(
