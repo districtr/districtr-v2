@@ -143,7 +143,7 @@ def get_document_public(
         ).label("comment_count_limit"),
         # get metadata as a json object
         col(Document.map_metadata).label("map_metadata"),
-        col(Document.county_filter).label("county_filter"),
+        col(Document.extent_filter).label("extent_filter"),
         coalesce(
             access_type,
         ).label("access"),
@@ -220,12 +220,14 @@ def get_document_public(
 
     # County-filtered plans zoom to the filtered area, not the whole state.
     extent = result.extent
-    if result.county_filter and result.parent_layer:
+    if result.extent_filter and result.parent_layer:
         # Function-level: app.utils imports this module (via thumbnails).
-        from app.utils import county_filter_extent
+        from app.utils import extent_filter_bbox
 
         extent = (
-            county_filter_extent(session, result.parent_layer, result.county_filter)
+            extent_filter_bbox(
+                session, result.parent_layer, result.extent_filter["ids"]
+            )
             or extent
         )
 
@@ -246,7 +248,7 @@ def get_document_public(
         updated_at=result.updated_at,
         extent=extent,
         map_metadata=result.map_metadata,
-        county_filter=result.county_filter,
+        extent_filter=result.extent_filter,
         access=result.access,
         password_required=password_required,
         color_scheme=result.color_scheme,

@@ -5,7 +5,7 @@ from app.utils import (
     create_map_group,
     create_shatterable_gerrydb_view,
     add_extent_to_districtrmap,
-    county_filter_extent,
+    extent_filter_bbox,
     update_districtrmap,
     GEOID_PREDICATES,
     _json_build_object_sql,
@@ -271,17 +271,17 @@ def test_add_extent_to_districtrmap_antimeridian(
     assert x_max - x_min < 10, f"Expected a narrow bbox, got extent={extent}"
 
 
-def test_county_filter_extent_vtd_paths_and_antimeridian(
+def test_extent_filter_bbox_vtd_paths_and_antimeridian(
     session: Session, antimeridian_geos_gerrydb
 ):
     """County extents read the county from "vtd:"-prefixed paths and, like the
     whole-layer extent, don't come out ~360 degrees wide across the antimeridian.
     Fixture paths are vtd:00002..., straddling +/-180."""
-    extent = county_filter_extent(session, "antimeridian_geos", ["00002"])
+    extent = extent_filter_bbox(session, "antimeridian_geos", ["00002"])
     assert extent is not None, "vtd: paths should match county 00002"
     x_min, y_min, x_max, y_max = extent
     assert x_max - x_min < 10, f"Expected a narrow bbox, got extent={extent}"
-    assert county_filter_extent(session, "antimeridian_geos", ["00003"]) is None
+    assert extent_filter_bbox(session, "antimeridian_geos", ["00003"]) is None
 
 
 def test_add_extent_to_districtrmap_manual_bounds(

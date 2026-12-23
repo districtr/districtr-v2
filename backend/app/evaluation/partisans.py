@@ -236,7 +236,7 @@ def eguia_county(context: DocumentEvaluationContext) -> dict[Election, float]:
 
     # The county ideal spans the whole state, so it's no benchmark for a plan
     # restricted to some of its counties.
-    if context.county_filter:
+    if context.extent_filter:
         return {}
 
     # Keyed by parent_layer rather than gerrydb_table_name, since the latter may integrate

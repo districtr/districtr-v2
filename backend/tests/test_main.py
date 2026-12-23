@@ -2820,21 +2820,21 @@ def test_put_empty_assignments_deletes_existing(client, document_id: str):
     ), f"Expected 0 assignments after empty save, got {len(assignments)}"
 
 
-def test_county_filter_scopes_stats_unassigned_and_extent(
+def test_extent_filter_scopes_stats_unassigned_and_extent(
     client, session, ks_demo_view_census_total_vap_blocks_districtrmap, monkeypatch
 ):
-    """county_filter is set at creation, stored on document.document, and scopes
+    """extent_filter is set at creation, stored on document.document, and scopes
     /stats totals, /unassigned and the extent. Fixture total_vap_20 by county:
     20209=29, 20169=18, 20097=9, four others 0 (56 total)."""
     filtered = client.post(
         "/api/create_document",
         json={
             "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
-            "county_filter": ["20209"],
+            "extent_filter": {"layer": "county", "ids": ["20209"]},
         },
     )
     assert filtered.status_code == 201
-    assert filtered.json()["county_filter"] == ["20209"]
+    assert filtered.json()["extent_filter"] == {"layer": "county", "ids": ["20209"]}
     filtered_id = filtered.json()["document_id"]
     county_extent = filtered.json()["extent"]
 
@@ -2843,12 +2843,12 @@ def test_county_filter_scopes_stats_unassigned_and_extent(
         json={"districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME},
     )
     unfiltered_id = unfiltered.json()["document_id"]
-    assert unfiltered.json()["county_filter"] is None
+    assert unfiltered.json()["extent_filter"] is None
 
     # Round-trips on GET; county plans default to 2 districts and zoom to
     # the filtered county, which spans ~0.1 degrees vs ~6 for the fixture.
     doc = client.get(f"/api/document/{filtered_id}").json()
-    assert doc["county_filter"] == ["20209"]
+    assert doc["extent_filter"] == {"layer": "county", "ids": ["20209"]}
     assert doc["num_districts"] == 2
     x_min, y_min, x_max, y_max = doc["extent"]
     assert 0 < x_max - x_min < 0.5 and 0 < y_max - y_min < 0.5
@@ -2915,18 +2915,36 @@ def test_county_filter_scopes_stats_unassigned_and_extent(
         },
     )
     assert copy.status_code == 201
-    assert copy.json()["county_filter"] == ["20209"]
+    assert copy.json()["extent_filter"] == {"layer": "county", "ids": ["20209"]}
     assert copy.json()["num_districts"] == 4
     assert copy.json()["extent"] == county_extent
 
 
 @pytest.mark.parametrize(
-    "county_filter",
-    [["2020"], ["abcde"], ["40001"], ["20209"] * 301],
-    ids=["short", "non-numeric", "other-state", "too-many"],
+    "extent_filter",
+    [
+        {"layer": "county", "ids": ["2020"]},
+        {"layer": "county", "ids": ["abcde"]},
+        {"layer": "county", "ids": ["40001"]},
+        {"layer": "county", "ids": ["20209"] * 301},
+        {"layer": "county", "ids": []},
+        {"layer": "county"},
+        {"layer": "city", "ids": ["20209"]},
+        {"ids": ["20209"]},
+    ],
+    ids=[
+        "short",
+        "non-numeric",
+        "other-state",
+        "too-many",
+        "empty-ids",
+        "missing-ids",
+        "unknown-layer",
+        "missing-layer",
+    ],
 )
-def test_county_filter_rejects_bad_codes(
-    client, ks_demo_view_census_total_vap_blocks_districtrmap, session, county_filter
+def test_extent_filter_rejects_bad_values(
+    client, ks_demo_view_census_total_vap_blocks_districtrmap, session, extent_filter
 ):
     """Malformed, oversized, or out-of-state filters are rejected at creation
     (they'd otherwise 500 /stats or break the map's match filters)."""
@@ -2941,24 +2959,27 @@ def test_county_filter_rejects_bad_codes(
         "/api/create_document",
         json={
             "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
-            "county_filter": county_filter,
+            "extent_filter": extent_filter,
         },
     )
     assert response.status_code == 422
 
 
-def test_county_filter_dedupes(
+def test_extent_filter_dedupes(
     client, ks_demo_view_census_total_vap_blocks_districtrmap
 ):
     response = client.post(
         "/api/create_document",
         json={
             "districtr_map_slug": GERRY_DB_TOTAL_VAP_FIXTURE_NAME,
-            "county_filter": ["20209", "20097", "20209"],
+            "extent_filter": {"layer": "county", "ids": ["20209", "20097", "20209"]},
         },
     )
     assert response.status_code == 201
-    assert response.json()["county_filter"] == ["20097", "20209"]
+    assert response.json()["extent_filter"] == {
+        "layer": "county",
+        "ids": ["20097", "20209"],
+    }
 
 
 def test_get_counties(client, monkeypatch):

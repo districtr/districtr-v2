@@ -26,7 +26,7 @@ from app.core.config import settings
 from app.evaluation.types import Election, CountyGeoid, DistrictId
 from app.models import Assignments, DistrictUnionsResponse, DistrictrMap, Document
 from app.utils import (
-    COUNTY_FILTER_WHERE_SQL,
+    EXTENT_FILTER_CONDITION_SQL,
     update_or_select_district_stats,
     assert_safe_ident,
     get_gerrydb_numeric_cols,
@@ -368,19 +368,19 @@ class DocumentEvaluationContext:
         return self._districtr_map.parent_geo_unit_type
 
     @cached_property
-    def county_filter(self) -> list[str] | None:
-        """County FIPS the plan is restricted to, or None for the whole map."""
-        return self._document.county_filter
+    def extent_filter(self) -> dict | None:
+        """The plan's extent filter ({"layer", "ids"}), or None for the whole map."""
+        return self._document.extent_filter
 
     def _count_units(self, layer: str) -> int:
-        """Units in `layer`, limited to the document's county_filter if it has one."""
-        county_filter = self.county_filter
-        where = COUNTY_FILTER_WHERE_SQL if county_filter else ""
+        """Units in `layer`, limited to the document's extent_filter if it has one."""
+        extent_filter = self.extent_filter
+        where = f"WHERE {EXTENT_FILTER_CONDITION_SQL}" if extent_filter else ""
         return self.session.execute(
             sqlalchemy.text(
                 f"SELECT count(*) FROM gerrydb.{assert_safe_ident(layer)} {where}"
             ),
-            {"county_filter": county_filter} if county_filter else {},
+            {"extent_ids": extent_filter["ids"]} if extent_filter else {},
         ).scalar()
 
     @cached_property

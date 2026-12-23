@@ -120,8 +120,8 @@ from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.sql.functions import coalesce
 from app.utils import (
-    COUNTY_FILTER_WHERE_SQL,
-    county_filter_extent,
+    EXTENT_FILTER_CONDITION_SQL,
+    extent_filter_bbox,
     get_gerrydb_numeric_cols,
     update_or_select_district_stats,
     district_stats_to_feature_collection,
@@ -433,12 +433,12 @@ def create_document(
             num_communities = copied_document.num_communities
             community_metadata_list = copied_document.community_metadata_list
 
-    if data.county_filter:
+    if data.extent_filter:
         states = districtr_map.statefps or []
-        if states and any(fips[:2] not in states for fips in data.county_filter):
+        if states and any(fips[:2] not in states for fips in data.extent_filter.ids):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="county_filter may only list counties in this map's state(s)",
+                detail="extent_filter may only list counties in this map's state(s)",
             )
         # County-scoped plans start at 2 districts regardless of the map's
         # default; the count is editable in the editor on modifiable maps.
@@ -532,8 +532,13 @@ def create_document(
         num_districts=num_districts,
         num_communities=num_communities,
         community_metadata_list=community_metadata_list,
-        county_filter=data.county_filter
-        or (copied_document.county_filter if copied_document is not None else None),
+        extent_filter=(
+            data.extent_filter.model_dump()
+            if data.extent_filter
+            else (
+                copied_document.extent_filter if copied_document is not None else None
+            )
+        ),
     )
     session.add(new_document)
     session.flush()  # Flush to get the public_id assigned
@@ -722,7 +727,7 @@ def create_document(
             col(DistrictrMap.extent).label("extent"),
             col(Document.map_type).label("map_type"),
             col(Document.document_type).label("document_type"),
-            col(Document.county_filter),
+            col(Document.extent_filter),
             col(DistrictrMap.statefps).label("statefps"),
             literal(MAX_COMMUNITY_NAME_LENGTH).label("community_name_length_limit"),
             coalesce(
@@ -772,9 +777,10 @@ def create_document(
     # Same county zoom as GET /api/document (forks use this response directly).
     # Read-only, so it runs before the commit: a failure here creates nothing.
     extent = doc.extent
-    if doc.county_filter:
+    if doc.extent_filter:
         extent = (
-            county_filter_extent(session, doc.parent_layer, doc.county_filter) or extent
+            extent_filter_bbox(session, doc.parent_layer, doc.extent_filter["ids"])
+            or extent
         )
 
     session.commit()
@@ -1825,7 +1831,9 @@ def get_unassigned_geoids(
     # When we shatter a unit, we populate all blocks in the document, so we always have those
     # fully listed.
     # A county-filtered plan only owes completeness for its selected counties.
-    county_where = COUNTY_FILTER_WHERE_SQL if document.county_filter else ""
+    county_where = (
+        f"WHERE {EXTENT_FILTER_CONDITION_SQL}" if document.extent_filter else ""
+    )
     stmt = text(
         f"""
         WITH possible_ids AS (
@@ -1847,8 +1855,8 @@ def get_unassigned_geoids(
         bindparam(key="exclude_ids", type_=ARRAY(String)),
     )
     params: dict = {"doc_uuid": document.document_id, "exclude_ids": exclude_ids}
-    if document.county_filter:
-        params["county_filter"] = document.county_filter
+    if document.extent_filter:
+        params["extent_ids"] = document.extent_filter["ids"]
     try:
         result = session.execute(stmt, params)
         unassigned_ids = [row[0] for row in result.fetchall()]

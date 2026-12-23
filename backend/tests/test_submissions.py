@@ -343,7 +343,7 @@ class TestCloneAtSubmission:
             select(Document).where(col(Document.document_id) == document_id)
         ).one()
         source.color_scheme = ["#123456"]
-        source.county_filter = ["00001"]
+        source.extent_filter = {"layer": "county", "ids": ["00001"]}
         session.add(source)
         session.add(DistrictNote(document_id=document_id, zone=1, note="source note"))
         session.commit()
@@ -365,7 +365,7 @@ class TestCloneAtSubmission:
         # ...including snapshot fidelity that could never be fixed later
         # (the clone's edit UUID is unreachable): palette, county scope, zone notes.
         assert clone.color_scheme == ["#123456"]
-        assert clone.county_filter == ["00001"]
+        assert clone.extent_filter == {"layer": "county", "ids": ["00001"]}
         clone_notes = session.exec(
             select(DistrictNote).where(
                 col(DistrictNote.document_id) == clone.document_id

@@ -127,34 +127,35 @@ def assert_safe_ident(name: str) -> str:
     return name
 
 
-# A document's county_filter scopes its universe (stats totals, unassigned,
-# evaluation unit counts, extent) to the units whose county FIPS — the first 5
-# chars of the bare path, after any "vtd:"-style prefix — is in the filter.
-# Same rule as countyFipsOfPath on the frontend. Bind :county_filter.
-COUNTY_FILTER_WHERE_SQL = (
-    "WHERE LEFT(CASE WHEN path LIKE '%:%' THEN SPLIT_PART(path, ':', 2) "
-    "ELSE path END, 5) = ANY(:county_filter)"
+# A document's extent_filter scopes its universe (stats totals, unassigned,
+# evaluation unit counts, zoom) to the units whose county FIPS — the first 5
+# chars of the bare path, after any "vtd:"-style prefix — is in the filter's
+# ids. Same rule as countyFipsOfPath on the frontend. A bare condition: the
+# caller supplies its own WHERE. Bind :extent_ids.
+EXTENT_FILTER_CONDITION_SQL = (
+    "LEFT(CASE WHEN path LIKE '%:%' THEN SPLIT_PART(path, ':', 2) "
+    "ELSE path END, 5) = ANY(:extent_ids)"
 )
 
 _county_extent_cache: dict[tuple[str, tuple[str, ...]], list[float] | None] = {}
 
 
-def county_filter_extent(
-    session: Session, parent_layer: str, county_filter: list[str]
+def extent_filter_bbox(
+    session: Session, parent_layer: str, extent_ids: list[str]
 ) -> list[float] | None:
     """Lon/lat bbox of a county plan's counties, so it opens zoomed to them.
 
     Cached per process: gerrydb geometry is static and a document's filter is
     set once at creation, while this is read on every document GET (each save).
     """
-    key = (parent_layer, tuple(sorted(county_filter)))
+    key = (parent_layer, tuple(sorted(extent_ids)))
     if key in _county_extent_cache:
         return _county_extent_cache[key]
     # ponytail: crude bound, one entry per distinct (layer, counties) pair
     if len(_county_extent_cache) >= 1024:
         _county_extent_cache.clear()
     layer = assert_safe_ident(parent_layer)
-    params = {"county_filter": list(county_filter)}
+    params = {"extent_ids": list(extent_ids)}
     row = session.execute(
         text(f"""
             SELECT ST_XMin(g), ST_YMin(g), ST_XMax(g), ST_YMax(g) FROM (
@@ -162,7 +163,7 @@ def county_filter_extent(
                     ST_SetSRID(ST_Extent(geometry)::geometry, MIN(ST_SRID(geometry))),
                     4326
                 ) AS g
-                FROM gerrydb.{layer} {COUNTY_FILTER_WHERE_SQL}
+                FROM gerrydb.{layer} WHERE {EXTENT_FILTER_CONDITION_SQL}
             ) t WHERE g IS NOT NULL
         """),
         params,
@@ -174,7 +175,7 @@ def county_filter_extent(
             text(f"""
                 SELECT ST_XMin(b), ST_YMin(b), ST_XMax(b), ST_YMax(b) FROM (
                     SELECT ST_Extent(ST_ShiftLongitude(ST_Transform(geometry, 4326))) AS b
-                    FROM gerrydb.{layer} {COUNTY_FILTER_WHERE_SQL}
+                    FROM gerrydb.{layer} WHERE {EXTENT_FILTER_CONDITION_SQL}
                 ) t
             """),
             params,
@@ -752,7 +753,7 @@ def update_or_select_district_stats(
                 DistrictrMap.gerrydb_table_name.label("gerrydb_table_name"),
                 DistrictrMap.parent_layer.label("parent_layer"),
                 Document.public_id.label("public_id"),
-                Document.county_filter.label("county_filter"),
+                Document.extent_filter.label("extent_filter"),
             )
             .join(
                 DistrictrMap,
@@ -939,10 +940,10 @@ def update_or_select_district_stats(
                 f"FROM gerrydb.{safe_parent_layer}"
             )
             total_params: dict = {}
-            if doc_row.county_filter:
+            if doc_row.extent_filter:
                 # The "total universe" is only the plan's counties.
-                total_sql += f" {COUNTY_FILTER_WHERE_SQL}"
-                total_params["county_filter"] = doc_row.county_filter
+                total_sql += f" WHERE {EXTENT_FILTER_CONDITION_SQL}"
+                total_params["extent_ids"] = doc_row.extent_filter["ids"]
             total_result = (
                 session.execute(text(total_sql), total_params).mappings().first()
             )
@@ -959,7 +960,7 @@ def update_or_select_district_stats(
                 # Clamp at 0: for shatterable maps the parent-layer SUM can
                 # double-count vs. child-level assignments, otherwise we'd
                 # surface a negative "unassigned" bucket.
-                # SUM over zero rows is NULL (e.g. a county_filter code with no units).
+                # SUM over zero rows is NULL (e.g. an extent_filter id with no units).
                 unassigned_demo: dict = {
                     col: max(0, (val or 0) - assigned_sum.get(col, 0))
                     for col, val in total_demo.items()
