@@ -23,6 +23,7 @@ import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useEffect} from 'react';
 import {Source, Layer} from 'react-map-gl/maplibre';
 import {useColorScheme} from '@/app/hooks/useColorScheme';
+import {useExtentLayerFilter} from '@/app/hooks/useExtentFilter';
 import {throttle} from 'lodash';
 import {fitsBadge, zoneLabel, type ZoneAliases} from '@/app/utils/zoneLabels';
 import {ExpressionSpecification, FilterSpecification, type Map as MapLibreMap} from 'maplibre-gl';
@@ -92,16 +93,24 @@ const PopulationTextLayer: React.FC<{child?: boolean}> = ({child = false}) => {
   const showPopulationNumbers = useMapControlsStore(
     state => state.mapOptions.showPopulationNumbers
   );
+  const extentLayerFilter = useExtentLayerFilter();
 
   // Blocks label wherever they're shown; whole units skip broken precincts,
-  // whose blocks carry the labels instead.
+  // whose blocks carry the labels instead. A county plan labels only the
+  // units inside its counties, like the layers useLayerFilter draws.
   const populationFilter = useMemo<FilterSpecification>(() => {
-    if (child || !shatterIds.parents.size) return ['literal', true] as FilterSpecification;
-    return [
-      '!',
-      ['match', ['get', 'path'], Array.from(shatterIds.parents), true, false],
-    ] as FilterSpecification;
-  }, [child, !child && shatterIds]);
+    const shatterFilter =
+      child || !shatterIds.parents.size
+        ? null
+        : ([
+            '!',
+            ['match', ['get', 'path'], Array.from(shatterIds.parents), true, false],
+          ] as ExpressionSpecification);
+    if (shatterFilter && extentLayerFilter) {
+      return ['all', shatterFilter, extentLayerFilter] as FilterSpecification;
+    }
+    return (shatterFilter ?? extentLayerFilter ?? ['literal', true]) as FilterSpecification;
+  }, [child, !child && shatterIds, extentLayerFilter]);
 
   if (!showPopulationNumbers) return null;
 
