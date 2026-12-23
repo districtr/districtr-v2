@@ -41,11 +41,12 @@ export default async function Page({params}: {params: Promise<{slug: string}>}) 
         .map(slug => maps.response.find(m => m.districtr_map_slug === slug))
         .filter((m): m is NonNullable<typeof m> => m !== undefined)
     : null;
-  // County plans: only on single-state places, against that state's custom map.
+  // County plans: shown only when the CMS enables them, on single-state places,
+  // against that state's custom-districts map.
   const placeStates = new Set(availableMaps?.flatMap(m => m.statefps ?? []));
   const placeState = placeStates.size === 1 ? [...placeStates][0] : null;
   const countyPlanMap =
-    placeState && customMaps?.ok ? customMapForState(placeState, customMaps.response) : null;
+    cmsData.content.show_county_plans && placeState && customMaps?.ok ? customMapForState(placeState, customMaps.response) : null;
 
   return (
     <Flex direction="column" width="100%" pt="4">

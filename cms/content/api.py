@@ -167,6 +167,7 @@ def _serialize_page(page, content_type):
         content["districtr_map_slug"] = page.districtr_map_slug or None
     elif content_type == "places":
         content["districtr_map_slugs"] = page.districtr_map_slugs or None
+        content["show_county_plans"] = page.show_county_plans
     return content
 
 

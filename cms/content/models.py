@@ -419,6 +419,14 @@ class PlacePage(ContentPageBase):
         default=list,
         help_text="Slugs of the Districtr map modules this place page features.",
     )
+    show_county_plans = models.BooleanField(
+        default=False,
+        help_text=(
+            "Offer a 'Draw a single county' menu, so visitors can start a plan "
+            "limited to chosen counties. Shows only when the page's modules are "
+            "all in one state and that state has a custom-districts module."
+        ),
+    )
 
     api_content_type = "places"
     parent_page_types = ["content.PlacesIndexPage"]
@@ -426,12 +434,16 @@ class PlacePage(ContentPageBase):
 
     content_panels = ContentPageBase.content_panels + [
         FieldPanel("districtr_map_slugs"),
+        FieldPanel("show_county_plans"),
     ]
 
     # Team-scoped members only get to pick maps their teams own (content/forms.py).
     base_form_class = PlacePageForm
 
-    override_translatable_fields = [SynchronizedField("districtr_map_slugs")]
+    override_translatable_fields = [
+        SynchronizedField("districtr_map_slugs"),
+        SynchronizedField("show_county_plans"),
+    ]
 
     class Meta:
         verbose_name = "place page"
