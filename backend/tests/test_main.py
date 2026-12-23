@@ -3105,7 +3105,7 @@ def test_extent_filter_rejects_counties_without_units(
 
 
 def test_extent_filter_upload_skips_units_outside_the_counties(
-    client, grid_shatterable_districtr_map, mock_grid_graph_file
+    client, grid_shatterable_districtr_map, mock_grid_graph_file, monkeypatch
 ):
     """An upload into a county plan stores only the plan's units and reports
     the rest in skipped_geo_ids. A partial precinct inside the county still
@@ -3113,7 +3113,13 @@ def test_extent_filter_upload_skips_units_outside_the_counties(
 
     Grid counties: VTDs (0,0) and (0,1) lie in county 00000, VTD (0,2) and the
     blocks in rows 0-1, cols 4-7 in county 00001."""
+    import app.main as main_module
+    import app.utils as utils_module
     from tests.conftest import _block_geoid, _vtd_geoid
+
+    # The grid layers carry no geometry, so the plan's zoom box is stubbed.
+    monkeypatch.setattr(main_module, "extent_filter_bbox", lambda *_: None)
+    monkeypatch.setattr(utils_module, "extent_filter_bbox", lambda *_: None)
 
     outside = [_vtd_geoid(0, 2), _block_geoid(0, 4)]
     response = client.post(
