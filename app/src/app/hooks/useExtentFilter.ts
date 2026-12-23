@@ -20,13 +20,13 @@ const PATH_COUNTY_FIPS: ExpressionSpecification = [
 ];
 
 /**
- * MapLibre filter matching block-source features inside the document's county
- * filter (`mapDocument.county_filter`), or null when no filter is set.
+ * MapLibre filter matching block-source features inside the document's extent
+ * filter (`mapDocument.extent_filter`), or null when no filter is set.
  */
-export const useCountyLayerFilter = (): ExpressionSpecification | null => {
-  const countyFilter = useMapStore(state => state.mapDocument?.county_filter);
+export const useExtentLayerFilter = (): ExpressionSpecification | null => {
+  const extentFilter = useMapStore(state => state.mapDocument?.extent_filter);
   return useMemo(() => {
-    if (!countyFilter?.length) return null;
-    return ['match', PATH_COUNTY_FIPS, countyFilter, true, false] as ExpressionSpecification;
-  }, [countyFilter]);
+    if (!extentFilter?.ids.length) return null;
+    return ['match', PATH_COUNTY_FIPS, extentFilter.ids, true, false] as ExpressionSpecification;
+  }, [extentFilter]);
 };

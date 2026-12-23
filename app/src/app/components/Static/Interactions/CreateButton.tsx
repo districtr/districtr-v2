@@ -15,7 +15,7 @@ import {setDraftSubmission} from '@/app/utils/draftSubmissions';
 /**
  * Creates a new map document from a DistrictrMap and routes to the editor.
  * Shared by CreateButton, PlaceMapGrid's cards, and CountyPlanMenu. The view
- * and optional county filter are passed per call (CountyPlanMenu creates plans
+ * and optional county list are passed per call (CountyPlanMenu creates plans
  * for many counties from one hook instance).
  */
 export const useCreateMapDocument = (
@@ -34,13 +34,13 @@ export const useCreateMapDocument = (
     !userID && setUserID();
   }, [userID, setUserID]);
 
-  const createPlan = async (view: Partial<DistrictrMap>, countyFilter?: string[]) => {
+  const createPlan = async (view: Partial<DistrictrMap>, countyIds?: string[]) => {
     if (!view.districtr_map_slug || isCreating) return;
     setIsCreating(true);
     const r = await createMapDocument({
       districtr_map_slug: view.districtr_map_slug,
       map_type: shouldMakeCommunity ? MAP_TYPES.COMMUNITY : view.map_type,
-      county_filter: countyFilter?.length ? countyFilter : undefined,
+      extent_filter: countyIds?.length ? {layer: 'county', ids: countyIds} : undefined,
       portal_id: portalId ?? undefined,
     });
     if (r.ok) {

@@ -81,7 +81,7 @@ export const CountyPlanMenu: React.FC<{customMap: Partial<DistrictrMap>; statefp
         counties={counties}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        createPlan={countyFilter => createPlan(customMap, countyFilter)}
+        createPlan={countyIds => createPlan(customMap, countyIds)}
         isCreating={isCreating}
       />
     </>

@@ -4,7 +4,7 @@ import {useAssignmentsStore} from '../store/assignmentsStore';
 import {useCoiAssignmentsStore} from '../store/coiAssignmentsStore';
 import {useMapControlsStore} from '../store/mapControlsStore';
 import {MAP_MODES} from '@constants/map/mode';
-import {useCountyLayerFilter} from './useCountyFilter';
+import {useExtentLayerFilter} from './useExtentFilter';
 
 /**
  * Shallow array equality check for Zustand selector.
@@ -26,7 +26,7 @@ export const useLayerFilter = (child: boolean) => {
     arrayEquals
   );
   const idsArray = mapMode === MAP_MODES.COI ? coiIdsArray : districtIdsArray;
-  const countyLayerFilter = useCountyLayerFilter();
+  const extentLayerFilter = useExtentLayerFilter();
 
   const layerFilter = useMemo(() => {
     // For child layers: show only children (match IDs in the set)
@@ -40,8 +40,8 @@ export const useLayerFilter = (child: boolean) => {
     const filter = child ? filterBase : ['!', filterBase];
     // County-filtered plans hide out-of-county units. The cheap shatter match
     // goes first: it rejects most child features before the county expression.
-    return countyLayerFilter ? ['all', filter, countyLayerFilter] : filter;
-  }, [idsArray, child, countyLayerFilter]);
+    return extentLayerFilter ? ['all', filter, extentLayerFilter] : filter;
+  }, [idsArray, child, extentLayerFilter]);
 
   return layerFilter as FilterSpecification;
 };

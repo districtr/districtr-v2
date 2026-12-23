@@ -27,15 +27,15 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const hoveredCountyGeoid = useMapControlsStore(state => state.hoveredCountyGeoid);
   const paintConstraint = useOverlayStore(state => state.paintConstraint);
-  const documentCountyFilter = useMapStore(state => state.mapDocument?.county_filter);
+  const documentExtentFilter = useMapStore(state => state.mapDocument?.extent_filter);
   const isSingleCounty = useIsSingleCounty();
   const countyMaskId =
     paintConstraint?.overlayId === COUNTY_SOURCE_ID ? paintConstraint.featureId : null;
   // Counties kept visible: an active county paint mask wins; otherwise the
-  // document's persisted county filter. Connecticut's codes never match this
+  // document's persisted extent filter. Connecticut's codes never match this
   // layer's planning regions (see PaintByCounty), so its mask would dim the
   // whole state — skip it there.
-  const documentMaskIds = documentCountyFilter?.filter(
+  const documentMaskIds = documentExtentFilter?.ids.filter(
     fips => !fips.startsWith(CONNECTICUT_STATE_FIPS)
   );
   const maskedCountyIds: string[] | null = countyMaskId
@@ -60,9 +60,9 @@ export const CountyLayers = ({layerBeforeId}: {layerBeforeId: string}) => {
   }, [mapOptions.stateFipsSet]);
 
   // Single-county maps have no county lines worth drawing (and county paint
-  // is already unavailable there). A county-filtered document still needs its
+  // is already unavailable there). An extent-filtered document still needs its
   // dim mask, and its demography is pre-filtered so it often reads as single-county.
-  if (isSingleCounty && !documentCountyFilter?.length) return null;
+  if (isSingleCounty && !documentExtentFilter?.ids.length) return null;
 
   return (
     <>

@@ -24,13 +24,13 @@ import {PointSource} from './GeoSources/PointSource';
 import {BlockLayers} from './PolygonLayers/BlockLayers';
 import {MAP_LAYER_ANCHOR_IDS} from '@/app/constants/map/layerIds';
 import {useLayerFilter} from '@/app/hooks/useLayerFilter';
-import {useCountyLayerFilter} from '@/app/hooks/useCountyFilter';
+import {useExtentLayerFilter} from '@/app/hooks/useExtentFilter';
 import {useAnchorLayersReady} from '@/app/hooks/useAnchorLayersReady';
 import {RENDERER_TYPES} from '@constants/map/rendererType';
 
 export const MainMap: React.FC = () => {
   const mapDocument = useMapStore(state => state.mapDocument);
-  const countyLayerFilter = useCountyLayerFilter();
+  const extentLayerFilter = useExtentLayerFilter();
   const parentOutlineFilter = useLayerFilter(false);
   const childLayerFilter = useLayerFilter(true);
   const setMapRef = useMapStore(state => state.setMapRef);
@@ -84,7 +84,7 @@ export const MainMap: React.FC = () => {
             {!!mapDocument?.parent_layer && (
               <BlockLayers
                 scope="PARENT"
-                layerFilter={countyLayerFilter ?? (['literal', true] as FilterSpecification)}
+                layerFilter={extentLayerFilter ?? (['literal', true] as FilterSpecification)}
                 outlineFilter={parentOutlineFilter}
                 sourceLayerId={mapDocument.parent_layer}
               />

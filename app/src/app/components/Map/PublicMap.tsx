@@ -13,7 +13,7 @@ import {OverlayLayers} from './PolygonLayers/OverlayLayers';
 import {MapLayerAnchors} from './MapLayerAnchors';
 import {MapContainer} from './MapContainer';
 import {useMapRenderer} from '@/app/hooks/useMapRenderer';
-import {useCountyLayerFilter} from '@/app/hooks/useCountyFilter';
+import {useExtentLayerFilter} from '@/app/hooks/useExtentFilter';
 
 import {MAP_LAYER_ANCHOR_IDS} from '@/app/constants/map/layerIds';
 import {PublicSource} from './GeoSources/PublicSource';
@@ -26,7 +26,7 @@ import {RENDERER_TYPES} from '@constants/map/rendererType';
 
 export const PublicMap: React.FC = () => {
   const mapDocument = useMapStore(state => state.mapDocument);
-  const blockFilter = useCountyLayerFilter() ?? (['literal', true] as FilterSpecification);
+  const blockFilter = useExtentLayerFilter() ?? (['literal', true] as FilterSpecification);
   const setMapRef = useMapStore(state => state.setMapRef);
   const mapOptions = useMapControlsStore(state => state.mapOptions);
   const {mapRef, onLoad} = useMapRenderer(RENDERER_TYPES.MAIN, true);

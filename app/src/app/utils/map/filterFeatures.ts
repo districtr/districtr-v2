@@ -53,14 +53,14 @@ export const filterFeatures = ({
   const shatterIds = mapMode === MAP_MODES.COI ? coiShatterIds : districtShatterIds;
   const {paintConstraint, _idCache} = useOverlayStore.getState();
   const filterFunctions: Array<(f: MapGeoJSONFeature) => boolean> = [...additionalFilters];
-  // Never select units outside a county-filtered plan's counties. The tile
+  // Never select units outside an extent-filtered plan's counties. The tile
   // layers are filtered too, but the county brush resolves features through
   // the demography table, and a stale/unfiltered table would let boundary
   // units from neighboring counties slip into assignments — which then
   // persist and poison every population calculation.
-  const countyFilter = mapDocument?.county_filter;
-  if (countyFilter?.length) {
-    const countySet = new Set(countyFilter);
+  const extentIds = mapDocument?.extent_filter?.ids;
+  if (extentIds?.length) {
+    const countySet = new Set(extentIds);
     filterFunctions.push(f => countySet.has(countyFipsOfPath(f.id?.toString() || '')));
   }
   // Break picks the next unit to break, so it is never confined to the current one.

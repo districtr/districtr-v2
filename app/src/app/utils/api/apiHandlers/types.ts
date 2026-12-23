@@ -125,9 +125,10 @@ export interface DocumentObject extends StatusObject {
   updated_at: string;
   extent: [number, number, number, number]; // [minx, miny, maxx, maxy]
   map_metadata: DocumentMetadata;
-  /** 5-char county FIPS the plan is restricted to; null/empty = no filter.
-   * Set once at creation; lives on the document table in the DB. */
-  county_filter?: string[] | null;
+  /** The rule for which units belong to the plan (not `extent`, the bounding
+   * box used for the opening zoom); null = whole map. Set once at creation;
+   * lives on the document table in the DB. */
+  extent_filter?: ExtentFilter | null;
   color_scheme: string[] | null;
   map_type: MapType;
   comment: string | null;
@@ -160,13 +161,21 @@ export interface MinPublicDocument {
   nsfw?: boolean;
 }
 
+/** `county` is the only layer; `ids` are 5-char county FIPS. A unit belongs to
+ * the plan when the first five characters of its ID (after any `vtd:` prefix)
+ * are in `ids`. */
+export interface ExtentFilter {
+  layer: 'county';
+  ids: string[];
+}
+
 export interface DocumentCreate {
   districtr_map_slug: string;
   map_type?: MapType;
   metadata?: DocumentMetadata;
   copy_from_doc?: string | number;
-  /** 5-char county FIPS to restrict the plan to; set once at creation */
-  county_filter?: string[];
+  /** Restricts the plan to a set of areas; set once at creation */
+  extent_filter?: ExtentFilter;
   /** Portal slug: creates a draft submission alongside the document
    * (the map-from-portal auto-submit pathway). */
   portal_id?: string | null;

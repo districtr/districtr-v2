@@ -9,14 +9,14 @@ export const matchesCountySearch = (county: CountyListItem, search: string) =>
 
 /**
  * Multi-county picker opened from CountyPlanMenu: the chosen counties become
- * the new plan's county_filter. The filter is set once at creation — there is
+ * the new plan's extent_filter. The filter is set once at creation — there is
  * no editor UI to change it afterward. Counties are loaded by the menu.
  */
 export const CreatePlanCountyDialog: React.FC<{
   counties: CountyListItem[] | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  createPlan: (countyFilter: string[]) => void;
+  createPlan: (countyIds: string[]) => void;
   isCreating: boolean;
 }> = ({counties, open, onOpenChange, createPlan, isCreating}) => {
   const [selected, setSelected] = useState<string[]>([]);

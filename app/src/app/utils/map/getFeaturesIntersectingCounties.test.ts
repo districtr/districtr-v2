@@ -52,9 +52,9 @@ describe('getFeaturesIntersectingCounties', () => {
     expect(brush()?.map(f => f.id)).toEqual(['P']);
   });
 
-  test("never selects units outside a county plan's filter", () => {
+  test("never selects units outside a county plan's extent filter", () => {
     // A stale/unfiltered table can hand back a neighboring county's units.
-    useMapStore.setState({mapDocument: {county_filter: ['17031']} as any});
+    useMapStore.setState({mapDocument: {extent_filter: {layer: 'county', ids: ['17031']}} as any});
     spyOn(demographyService, 'getFiltered').mockImplementation(() =>
       rows('170310001001000', '170430001001000', 'vtd:17031000001')
     );
