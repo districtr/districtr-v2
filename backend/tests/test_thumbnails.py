@@ -1,6 +1,7 @@
 import os
+import geopandas
 import pytest
-from tests.constants import FIXTURES_PATH
+from tests.constants import FIXTURES_PATH, GERRY_DB_FIXTURE_NAME
 from unittest.mock import patch, MagicMock
 from datetime import datetime
 from botocore.exceptions import ClientError
@@ -53,6 +54,43 @@ def test_thumbnail_generator(client, document_id_with_assignments, session):
         assert os.path.exists(out_path)
         assert os.stat(out_path).st_size > 0
         os.remove(out_path)
+
+
+def test_thumbnail_without_district_unions_draws_only_the_plan_counties(
+    client, ks_demo_view_census_blocks_districtrmap, session
+):
+    """With no district stats yet, the thumbnail draws the parent layer; a
+    county plan draws only its counties, a narrower area than the whole map."""
+    read_postgis = geopandas.read_postgis
+
+    def drawn_width(extent_filter):
+        body = {"districtr_map_slug": GERRY_DB_FIXTURE_NAME}
+        if extent_filter:
+            body["extent_filter"] = extent_filter
+        response = client.post("/api/create_document", json=body)
+        assert response.status_code == 201
+        document_id = response.json()["document_id"]
+        frames = []
+
+        def spy(*args, **kwargs):
+            gdf = read_postgis(*args, **kwargs)
+            frames.append(gdf)
+            return gdf
+
+        out_path = f"{FIXTURES_PATH}/{document_id}.png"
+        with (
+            patch("app.thumbnails.main.geopandas.read_postgis", side_effect=spy),
+            patch("app.thumbnails.main.get_thumbnail_file_path", return_value=out_path),
+        ):
+            generate_thumbnail(
+                document_id=document_id, out_directory=THUMBNAIL_BUCKET, session=session
+            )
+        os.remove(out_path)
+        x_min, _, x_max, _ = frames[0].to_crs(epsg=4326).total_bounds
+        return x_max - x_min
+
+    county_width = drawn_width({"layer": "county", "ids": ["20209"]})
+    assert 0 < county_width < drawn_width(None)
 
 
 def test_make_thumbnail_endpoint_schedules_task(client, document_id):
